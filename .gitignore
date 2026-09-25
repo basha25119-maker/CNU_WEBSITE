@@ -1,0 +1,32 @@
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+!*.env.example
+
+# --- Backend (Python) ---
+backend/venv/
+backend/__pycache__/
+**/__pycache__/
+*.pyc
+backend/.pytest_cache/
+backend/images/branches/*
+backend/images/services/*
+backend/images/barbers/*
+!backend/images/branches/.gitkeep
+!backend/images/services/.gitkeep
+!backend/images/barbers/.gitkeep
+
+# --- Frontend (Next.js) ---
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/next-env.d.ts
+frontend/*.tsbuildinfo
+frontend/npm-debug.log*
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

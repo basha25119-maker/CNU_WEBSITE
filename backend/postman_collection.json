@@ -1,0 +1,271 @@
+{
+  "info": {
+    "name": "Barber Shop Booking API",
+    "_postman_id": "b4a3b1a0-0000-4000-8000-000000000001",
+    "description": "Public + single-admin endpoints for the Barber Shop Booking backend (FastAPI + PyMySQL).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8000" },
+    { "key": "admin_token", "value": "" },
+    { "key": "branch_id", "value": "1" },
+    { "key": "barber_id", "value": "1" },
+    { "key": "service_id", "value": "1" },
+    { "key": "booking_reference", "value": "" },
+    { "key": "appointment_id", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "Public",
+      "item": [
+        { "name": "Health Check", "request": { "method": "GET", "url": "{{base_url}}/api/health" } },
+        { "name": "List Branches", "request": { "method": "GET", "url": "{{base_url}}/api/branches" } },
+        { "name": "Get Branch", "request": { "method": "GET", "url": "{{base_url}}/api/branches/{{branch_id}}" } },
+        { "name": "List Services", "request": { "method": "GET", "url": "{{base_url}}/api/services" } },
+        { "name": "Get Service", "request": { "method": "GET", "url": "{{base_url}}/api/services/{{service_id}}" } },
+        { "name": "List Barbers (by branch)", "request": { "method": "GET", "url": "{{base_url}}/api/barbers?branch_id={{branch_id}}" } },
+        { "name": "Get Barber", "request": { "method": "GET", "url": "{{base_url}}/api/barbers/{{barber_id}}" } },
+        { "name": "Get Barber's Services", "request": { "method": "GET", "url": "{{base_url}}/api/barbers/{{barber_id}}/services" } },
+        {
+          "name": "Get Availability (specific barber)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/availability?branch_id={{branch_id}}&barber_id={{barber_id}}&service_id={{service_id}}&date=2026-09-25"
+          }
+        },
+        {
+          "name": "Get Availability (no preference)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/availability?branch_id={{branch_id}}&service_id={{service_id}}&date=2026-09-25"
+          }
+        },
+        {
+          "name": "Create Appointment (specific barber)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('booking_reference', body.booking_reference);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"branch_id\": {{branch_id}},\n  \"barber_id\": {{barber_id}},\n  \"service_id\": {{service_id}},\n  \"start_datetime\": \"2026-09-25T11:00:00\",\n  \"customer\": {\n    \"first_name\": \"Jane\",\n    \"last_name\": \"Doe\",\n    \"email\": \"jane.doe@example.com\",\n    \"phone\": \"07700900123\"\n  },\n  \"customer_notes\": \"Prefers a short back and sides.\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Create Appointment (no preference)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('booking_reference', body.booking_reference);",
+                  "  console.log('Assigned barber_id:', body.barber_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/appointments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"branch_id\": {{branch_id}},\n  \"service_id\": {{service_id}},\n  \"start_datetime\": \"2026-09-25T14:00:00\",\n  \"customer\": {\n    \"first_name\": \"Sam\",\n    \"last_name\": \"NoPreference\",\n    \"email\": \"sam.np@example.com\",\n    \"phone\": \"07700900456\"\n  }\n}"
+            }
+          }
+        },
+        {
+          "name": "Get Appointment by Reference",
+          "request": { "method": "GET", "url": "{{base_url}}/api/appointments/{{booking_reference}}" }
+        }
+      ]
+    },
+    {
+      "name": "Admin",
+      "item": [
+        {
+          "name": "Admin Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('admin_token', body.access_token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/admin/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"CHANGE_ME\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List Appointments (admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/admin/appointments"
+          }
+        },
+        {
+          "name": "Get Appointment (admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/admin/appointments/{{appointment_id}}"
+          }
+        },
+        {
+          "name": "Update Appointment Status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/admin/appointments/{{appointment_id}}/status",
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"CONFIRMED\",\n  \"notes\": \"Confirmed by admin\"\n}" }
+          }
+        },
+        {
+          "name": "Create Barber",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/admin/barbers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"branch_id\": {{branch_id}},\n  \"first_name\": \"Alex\",\n  \"last_name\": \"Stone\",\n  \"email\": \"alex.stone@cnubarbers.co.uk\",\n  \"phone\": \"020 7946 0099\",\n  \"bio\": \"Specialist in modern fades.\",\n  \"service_ids\": [1, 2]\n}"
+            }
+          }
+        },
+        {
+          "name": "Update Barber",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/admin/barbers/{{barber_id}}",
+            "body": { "mode": "raw", "raw": "{\n  \"bio\": \"Updated bio text.\",\n  \"image_url\": \"/images/barbers/generic-avatar-1.jpg\"\n}" }
+          }
+        },
+        {
+          "name": "Update Branch (incl. image)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/admin/branches/{{branch_id}}",
+            "body": { "mode": "raw", "raw": "{\n  \"image_url\": \"/images/branches/central-london.jpg\"\n}" }
+          }
+        },
+        {
+          "name": "Create Barber Time-Off (sudden leave)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/admin/barbers/{{barber_id}}/time-off",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"start_datetime\": \"2026-09-25T09:00:00\",\n  \"end_datetime\": \"2026-09-25T18:00:00\",\n  \"reason\": \"Emergency leave\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Get Barber Working Hours",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/admin/barbers/{{barber_id}}/working-hours"
+          }
+        },
+        {
+          "name": "Set Barber Working Hours",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/admin/barbers/{{barber_id}}/working-hours",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"hours\": [\n    { \"day_of_week\": 1, \"start_time\": \"09:00:00\", \"end_time\": \"18:00:00\", \"is_available\": true },\n    { \"day_of_week\": 2, \"start_time\": \"09:00:00\", \"end_time\": \"18:00:00\", \"is_available\": true },\n    { \"day_of_week\": 3, \"start_time\": \"09:00:00\", \"end_time\": \"18:00:00\", \"is_available\": true },\n    { \"day_of_week\": 4, \"start_time\": \"09:00:00\", \"end_time\": \"18:00:00\", \"is_available\": true },\n    { \"day_of_week\": 5, \"start_time\": \"09:00:00\", \"end_time\": \"18:00:00\", \"is_available\": true },\n    { \"day_of_week\": 6, \"start_time\": \"09:00:00\", \"end_time\": \"17:00:00\", \"is_available\": true }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "Create Service",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/admin/services",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category\": \"HAIRCUT\",\n  \"audience\": \"MEN\",\n  \"name\": \"Buzz Cut\",\n  \"description\": \"Quick all-over clipper cut.\",\n  \"duration_minutes\": 15,\n  \"price\": 12.00,\n  \"price_type\": \"FIXED\",\n  \"image_url\": \"/images/services/buzz-cut.jpg\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Update Service",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{base_url}}/api/admin/services/{{service_id}}",
+            "body": { "mode": "raw", "raw": "{\n  \"price\": 27.50\n}" }
+          }
+        },
+        {
+          "name": "List Notifications (admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/admin/notifications"
+          }
+        }
+      ]
+    }
+  ]
+}
