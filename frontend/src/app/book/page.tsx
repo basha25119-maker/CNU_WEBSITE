@@ -24,7 +24,7 @@ export default async function BookPage({
           Reserve your chair
         </h1>
         <p className="mt-4 max-w-xl text-ink-soft">
-          Five quick steps — no account, no payment. Your confirmation and
+          Four quick steps — no account, no payment. Your confirmation and
           booking reference arrive at the end.
         </p>
 
@@ -32,7 +32,6 @@ export default async function BookPage({
           <BookingWizard
             initialBranchId={parseId(sp.branch)}
             initialServiceId={parseId(sp.service)}
-            initialBarberId={parseId(sp.barber)}
           />
         </div>
       </Container>

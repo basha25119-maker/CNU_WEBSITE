@@ -1,16 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import { storeSession } from "@/lib/adminAuth";
+import { getStoredToken, storeSession } from "@/lib/adminAuth";
 import { Logo } from "@/components/site/Logo";
 import { Button } from "@/components/ui/Button";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 
 export default function AdminLoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // Already signed in on this device: go straight to the dashboard.
+  useEffect(() => {
+    if (getStoredToken()) window.location.replace("/admin");
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -64,12 +70,10 @@ export default function AdminLoginPage() {
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted">
                 Password
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="input"
                 placeholder="••••••••"
               />
             </div>

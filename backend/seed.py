@@ -14,14 +14,10 @@ Run after schema.sql:
 import sys
 from datetime import datetime, timedelta
 
+from app.booking import SHOP_HOURS
 from app.config import settings
 from app.database import execute, fetch_one, get_connection
 from app.security import hash_password
-
-# day_of_week: 0=Sunday ... 6=Saturday
-WEEKDAY_HOURS = [(1, "09:00", "18:00"), (2, "09:00", "18:00"), (3, "09:00", "18:00"),
-                  (4, "09:00", "18:00"), (5, "09:00", "18:00"), (6, "09:00", "17:00")]  # Mon-Sat, closed Sunday
-
 
 def main():
     conn = get_connection()
@@ -44,17 +40,17 @@ def main():
 
         # ---- services -------------------------------------------------
         services = [
-            ("HAIRCUT", "MEN", "Classic Haircut", "Precision cut, wash and style.", 30, 25.00, "FIXED"),
-            ("HAIRCUT", "MEN", "Skin Fade", "Modern fade with clean lines.", 40, 30.00, "FIXED"),
-            ("BEARD_SHAVE", "MEN", "Hot Towel Shave", "Traditional straight-razor hot towel shave.", 30, 22.00, "FIXED"),
-            ("BEARD_SHAVE", "MEN", "Beard Trim & Shape", "Beard shaping with detail edging.", 20, 15.00, "FIXED"),
-            ("COLOUR", "MEN", "Grey Blending Colour", "Subtle grey blending colour treatment.", 45, None, "ASK_IN_SHOP"),
-            ("FACIAL", "MEN", "Express Facial", "Cleanse, exfoliate and hydrate.", 30, 28.00, "FIXED"),
-            ("KIDS", "KIDS", "Kids Haircut (Under 12)", "Gentle haircut for younger clients.", 20, 15.00, "FIXED"),
-            ("MASSAGE", "ALL", "Scalp Massage Add-on", "Relaxing scalp massage.", 15, 12.00, "FIXED"),
-            ("OAP", "OAP", "Senior's Haircut", "Discounted haircut for senior citizens.", 30, 18.00, "FIXED"),
-            ("OUTDOOR", "ALL", "Mobile Barber Visit", "Barber travels to a location of your choice.", 60, None, "ASK_IN_SHOP"),
-            ("SPECIAL_PACKAGE", "MEN", "The Full Groom", "Haircut, hot towel shave and facial.", 75, 60.00, "FIXED"),
+            ("HAIRCUT", "MEN", "Classic Haircut", "Precision cut, wash and style.", 35, 25.00, "FIXED"),
+            ("HAIRCUT", "MEN", "Skin Fade", "Modern fade with clean lines.", 35, 30.00, "FIXED"),
+            ("BEARD_SHAVE", "MEN", "Hot Towel Shave", "Traditional straight-razor hot towel shave.", 35, 22.00, "FIXED"),
+            ("BEARD_SHAVE", "MEN", "Beard Trim & Shape", "Beard shaping with detail edging.", 35, 15.00, "FIXED"),
+            ("COLOUR", "MEN", "Grey Blending Colour", "Subtle grey blending colour treatment.", 35, None, "ASK_IN_SHOP"),
+            ("FACIAL", "MEN", "Express Facial", "Cleanse, exfoliate and hydrate.", 35, 28.00, "FIXED"),
+            ("KIDS", "KIDS", "Kids Haircut (Under 12)", "Gentle haircut for younger clients.", 35, 15.00, "FIXED"),
+            ("MASSAGE", "ALL", "Scalp Massage Add-on", "Relaxing scalp massage.", 35, 12.00, "FIXED"),
+            ("OAP", "OAP", "Senior's Haircut", "Discounted haircut for senior citizens.", 35, 18.00, "FIXED"),
+            ("OUTDOOR", "ALL", "Mobile Barber Visit", "Barber travels to a location of your choice.", 35, None, "ASK_IN_SHOP"),
+            ("SPECIAL_PACKAGE", "MEN", "The Full Groom", "Haircut, hot towel shave and facial.", 45, 60.00, "FIXED"),
         ]
         service_ids = []
         for category, audience, name, description, duration, price, price_type in services:
@@ -83,13 +79,10 @@ def main():
             )
             barber_ids.append(barber_id)
 
-            # Each barber offers a rotating subset of services (at least haircut + beard + one extra)
-            offered = {service_ids[0], service_ids[2], service_ids[index % len(service_ids)], service_ids[(index + 3) % len(service_ids)]}
-            for service_id in offered:
+            for service_id in service_ids:
                 execute(conn, "INSERT INTO barber_services (barber_id, service_id) VALUES (%s, %s)", (barber_id, service_id))
 
-            # Working hours: Mon-Sat 09:00-18:00 (Sat 17:00), closed Sunday
-            for day_of_week, start_time, end_time in WEEKDAY_HOURS:
+            for day_of_week, start_time, end_time in SHOP_HOURS:
                 execute(
                     conn,
                     """INSERT INTO barber_working_hours (barber_id, day_of_week, start_time, end_time, is_available)

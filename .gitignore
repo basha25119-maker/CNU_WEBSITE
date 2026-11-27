@@ -11,10 +11,8 @@ backend/__pycache__/
 *.pyc
 backend/.pytest_cache/
 backend/images/branches/*
-backend/images/services/*
 backend/images/barbers/*
 !backend/images/branches/.gitkeep
-!backend/images/services/.gitkeep
 !backend/images/barbers/.gitkeep
 
 # --- Frontend (Next.js) ---
@@ -33,3 +31,4 @@ Thumbs.db
 
 # --- Deployment ---
 backend/certs/
+backend/backups/

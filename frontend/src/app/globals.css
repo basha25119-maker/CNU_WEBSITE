@@ -173,3 +173,15 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Page change: gentle rise and fade. "backwards" leaves no transform behind. */
+.page-enter {
+  animation: page-enter 0.55s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(4px);
+  }
+}

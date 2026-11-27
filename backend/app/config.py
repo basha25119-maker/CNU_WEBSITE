@@ -29,7 +29,10 @@ class Settings:
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "admin@example.com")
     ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "")
 
-    SLOT_INTERVAL_MINUTES: int = 15
+    # Gets an email for every new booking; leave blank to disable.
+    # Public address of this API, used for the buttons in the owner's email.
+    API_PUBLIC_URL: str = os.getenv("API_PUBLIC_URL", "http://localhost:8000").rstrip("/")
+    OWNER_NOTIFICATION_EMAIL: str = os.getenv("OWNER_NOTIFICATION_EMAIL", "").strip()
 
 
 settings = Settings()

@@ -7,10 +7,12 @@ services:
       APP_ENV: production
       TZ: Europe/London
       FRONTEND_URL: https://${DOMAIN}
+      API_PUBLIC_URL: https://api.${DOMAIN}
       DB_SSL_CA: /app/certs/ca.pem
     volumes:
       - ./backend/certs:/app/certs:ro
       - ./backend/images:/app/images
+      - ./backend/backups:/app/backups
 
   frontend:
     build:

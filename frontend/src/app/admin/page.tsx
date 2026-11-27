@@ -36,9 +36,9 @@ export default function AdminAppointmentsPage() {
 
   useEffect(() => {
     api.branches().then(setBranches).catch(() => {});
-    api.barbers().then(setBarbers).catch(() => {});
+    if (token) api.adminBarbers(token).then(setBarbers).catch(() => {});
     api.services().then(setServices).catch(() => {});
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     if (!token) return;

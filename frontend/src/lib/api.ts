@@ -2,6 +2,7 @@ import {
   ApiError,
   Appointment,
   AppointmentCreate,
+  AdminInfo,
   AdminLoginResponse,
   Availability,
   Barber,
@@ -10,6 +11,7 @@ import {
   Service,
   WorkingHour,
 } from "./types";
+import { clearSession } from "./adminAuth";
 
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -17,6 +19,20 @@ export const API_URL =
 export function imageUrl(path: string | null, fallback: string): string {
   if (!path) return fallback;
   return `${API_URL}${path}`;
+}
+
+// The website's own server keeps public lists for a minute so page changes
+// don't wait on the database. Browsers (booking, admin) always fetch fresh.
+const PUBLIC_TTL_MS = 60_000;
+const publicCache = new Map<string, { expires: number; data: unknown }>();
+
+async function publicList<T>(path: string): Promise<T> {
+  if (typeof window !== "undefined") return request<T>(path);
+  const hit = publicCache.get(path);
+  if (hit && hit.expires > Date.now()) return hit.data as T;
+  const data = await request<T>(path);
+  publicCache.set(path, { expires: Date.now() + PUBLIC_TTL_MS, data });
+  return data;
 }
 
 async function request<T>(
@@ -37,6 +53,10 @@ async function request<T>(
   });
 
   if (!res.ok) {
+    if (res.status === 401 && token && typeof window !== "undefined") {
+      clearSession();
+      window.location.href = "/admin/login";
+    }
     let code = "UNKNOWN_ERROR";
     let message = "Something went wrong. Please try again.";
     try {
@@ -61,7 +81,7 @@ async function request<T>(
 export const api = {
   health: () => request<{ status: string; database: boolean }>("/api/health"),
 
-  branches: () => request<Branch[]>("/api/branches"),
+  branches: () => publicList<Branch[]>("/api/branches"),
   branch: (id: number) => request<Branch>(`/api/branches/${id}`),
 
   services: (params?: { category?: string; audience?: string }) => {
@@ -69,13 +89,13 @@ export const api = {
     if (params?.category) qs.set("category", params.category);
     if (params?.audience) qs.set("audience", params.audience);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return request<Service[]>(`/api/services${suffix}`);
+    return publicList<Service[]>(`/api/services${suffix}`);
   },
   service: (id: number) => request<Service>(`/api/services/${id}`),
 
   barbers: (branchId?: number) => {
     const suffix = branchId ? `?branch_id=${branchId}` : "";
-    return request<Barber[]>(`/api/barbers${suffix}`);
+    return publicList<Barber[]>(`/api/barbers${suffix}`);
   },
   barber: (id: number) => request<Barber>(`/api/barbers/${id}`),
   barberServices: (id: number) => request<Service[]>(`/api/barbers/${id}/services`),
@@ -111,6 +131,32 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
+
+  adminList: (token: string) => request<AdminInfo[]>("/api/admin/admins", {}, token),
+
+  adminCreate: (
+    token: string,
+    payload: { name: string; email: string; password: string }
+  ) =>
+    request<AdminInfo>(
+      "/api/admin/admins",
+      { method: "POST", body: JSON.stringify(payload) },
+      token
+    ),
+
+  adminUpdate: (
+    token: string,
+    id: number,
+    payload: { name: string; email: string; password?: string }
+  ) =>
+    request<AdminInfo>(
+      `/api/admin/admins/${id}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+      token
+    ),
+
+  adminRemove: (token: string, id: number) =>
+    request<void>(`/api/admin/admins/${id}`, { method: "DELETE" }, token),
 
   adminAppointments: (
     token: string,
@@ -153,6 +199,11 @@ export const api = {
       { method: "PATCH", body: JSON.stringify(payload) },
       token
     ),
+
+  adminBarbers: (token: string) => request<Barber[]>("/api/admin/barbers", {}, token),
+
+  adminRemoveBarber: (token: string, id: number) =>
+    request<void>(`/api/admin/barbers/${id}`, { method: "DELETE" }, token),
 
   adminCreateBarber: (token: string, payload: Record<string, unknown>) =>
     request<Barber>(

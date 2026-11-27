@@ -9,7 +9,10 @@ a database transaction.
 """
 import os
 
+import httpx
+
 from app.database import execute, fetch_one, get_db
+from app.email_templates import render
 
 
 def send_notification_background(notification_id: int) -> None:
@@ -23,13 +26,15 @@ def send_notification_background(notification_id: int) -> None:
             return
 
         try:
+            notification["html"] = _build_html(conn, notification)
             _dispatch(notification)
             execute(
                 conn,
                 "UPDATE notifications SET status = 'SENT', sent_at = NOW() WHERE id = %s",
                 (notification_id,),
             )
-        except Exception:
+        except Exception as exc:
+            print(f"[notification] id={notification_id} failed: {exc}")
             execute(
                 conn,
                 "UPDATE notifications SET status = 'FAILED' WHERE id = %s",
@@ -37,18 +42,73 @@ def send_notification_background(notification_id: int) -> None:
             )
 
 
+def _build_html(conn, notification: dict):
+    """Styled version of the email, or None to send the plain text only."""
+    if not notification.get("appointment_id"):
+        return None
+    try:
+        details = fetch_one(
+            conn,
+            """SELECT a.id AS appointment_id, a.booking_reference, a.start_datetime, a.customer_notes,
+                      c.first_name, c.last_name, c.email, c.phone,
+                      s.name AS service_name, s.price, s.price_type,
+                      br.name AS branch_name, br.address_line1, br.city, br.postcode, br.phone AS branch_phone
+               FROM appointments a
+               JOIN customers c ON c.id = a.customer_id
+               JOIN services s ON s.id = a.service_id
+               JOIN branches br ON br.id = a.branch_id
+               WHERE a.id = %s""",
+            (notification["appointment_id"],),
+        )
+        if not details:
+            return None
+        if notification["type"] == "BOOKING_ALERT":
+            # Imported here because owner_actions imports this module.
+            from app.owner_actions import action_urls
+
+            details.update(action_urls(details["appointment_id"], details["start_datetime"]))
+        return render(notification["type"], details)
+    except Exception as exc:  # a template problem must not stop the email
+        print(f"[notification] id={notification.get('id')} template error: {exc}")
+        return None
+
+
 def _dispatch(notification: dict) -> None:
     """
-    Placeholder provider integration. If EMAIL_PROVIDER/EMAIL_API_KEY (or the
-    SMS equivalents) are not configured, this just logs to the console — which
-    is enough for local development and Postman testing.
+    Emails go through Resend when EMAIL_PROVIDER=resend. With no provider set
+    (local development), and for other channels, the message is only logged.
+    Raising marks the notification FAILED.
     """
-    email_provider = os.getenv("EMAIL_PROVIDER", "")
-    if notification["channel"] == "EMAIL" and email_provider:
-        pass  # TODO: integrate Resend/SendGrid/Mailgun/SES here using EMAIL_API_KEY.
+    provider = os.getenv("EMAIL_PROVIDER", "").strip().lower()
+    if notification["channel"] == "EMAIL" and provider:
+        if provider != "resend":
+            raise ValueError(f"Unsupported EMAIL_PROVIDER: {provider}")
+        _send_with_resend(notification)
+        return
 
     print(
         f"[notification] channel={notification['channel']} "
         f"to={notification['recipient']} subject={notification.get('subject')!r} "
         f"message={notification['message']!r}"
     )
+
+
+def _send_with_resend(notification: dict) -> None:
+    sender = os.environ["EMAIL_FROM_ADDRESS"]
+    name = os.getenv("EMAIL_FROM_NAME") or "CNU Barbers"
+    body = {
+        "from": f"{name} <{sender}>",
+        "to": [notification["recipient"]],
+        "subject": notification.get("subject") or "CNU Barbers",
+        "text": notification["message"],
+    }
+    if notification.get("html"):
+        body["html"] = notification["html"]
+    response = httpx.post(
+        "https://api.resend.com/emails",
+        headers={"Authorization": f"Bearer {os.environ['EMAIL_API_KEY']}"},
+        json=body,
+        timeout=10,
+    )
+    if response.is_error:
+        raise RuntimeError(f"Resend returned {response.status_code}: {response.text}")

@@ -5,7 +5,6 @@ import { Container, Eyebrow } from "@/components/ui/Container";
 import { LinkButton } from "@/components/ui/Button";
 import { Reveal } from "@/components/ui/Reveal";
 import { ServiceCard } from "@/components/site/ServiceCard";
-import { BarberCard } from "@/components/site/BarberCard";
 import { BranchMap } from "@/components/site/BranchMap";
 import { googleDirectionsUrl } from "@/lib/utils";
 import type { Barber, Branch, Service } from "@/lib/types";
@@ -37,7 +36,6 @@ export default async function HomePage() {
   const featuredServices = serviceList
     .filter((s) => s.is_active)
     .slice(0, 6);
-  const featuredBarbers = barberList.filter((b) => b.is_active).slice(0, 4);
 
   return (
     <>
@@ -151,15 +149,12 @@ export default async function HomePage() {
               <p className="mt-6 text-ink-soft">
                 Every appointment at CNU Barbers is built around precision:
                 consultation first, sharp technical execution second, and a
-                finish that holds. Choose your branch, your style, and — if
-                you like — your barber. No preference works just as well;
-                we&apos;ll match you with whoever&apos;s free and right for the job.
+                finish that holds. Choose your branch,
+                your style and a time, and we&apos;ll match you with a barber
+                who&apos;s free and right for the job.
               </p>
             </Reveal>
             <Reveal delay={0.24} className="mt-8 flex flex-wrap gap-4">
-              <LinkButton href="/barbers" variant="ghost" size="md" className="border border-ink/15">
-                Meet the barbers
-              </LinkButton>
               <LinkButton href="/branches" variant="ghost" size="md" className="border border-ink/15">
                 Find a branch
               </LinkButton>
@@ -254,37 +249,6 @@ export default async function HomePage() {
         </Container>
       </section>
 
-      {/* BARBERS */}
-      {featuredBarbers.length > 0 && (
-        <section className="bg-cream-deep/80 py-28">
-          <Container>
-            <div className="flex flex-wrap items-end justify-between gap-6">
-              <div>
-                <Reveal><Eyebrow>The Team</Eyebrow></Reveal>
-                <Reveal delay={0.08}>
-                  <h2 className="mt-4 font-display text-4xl text-ink md:text-5xl">
-                    Meet a few of our barbers
-                  </h2>
-                </Reveal>
-              </div>
-              <Reveal delay={0.12}>
-                <LinkButton href="/barbers" variant="ghost" size="md" className="border border-ink/15">
-                  View everyone
-                </LinkButton>
-              </Reveal>
-            </div>
-
-            <div className="mt-14 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-              {featuredBarbers.map((b, i) => (
-                <Reveal key={b.id} delay={0.05 * i}>
-                  <BarberCard barber={b} />
-                </Reveal>
-              ))}
-            </div>
-          </Container>
-        </section>
-      )}
-
       {/* FINAL CTA */}
       <section className="relative overflow-hidden bg-ink py-28 text-cream">
         <div
@@ -305,8 +269,7 @@ export default async function HomePage() {
           </Reveal>
           <Reveal delay={0.1}>
             <p className="mx-auto mt-4 max-w-lg text-cream/70">
-              Pick a branch, a style, and a time that suits you — with or
-              without a barber preference.
+              Pick a branch, a style, and a time that suits you.
             </p>
           </Reveal>
           <Reveal delay={0.2} className="mt-10 flex flex-wrap justify-center gap-4">

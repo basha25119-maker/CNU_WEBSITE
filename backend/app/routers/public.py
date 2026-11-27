@@ -118,17 +118,15 @@ def get_availability(
 def book_appointment(payload: AppointmentCreate, background_tasks: BackgroundTasks):
     appointment = create_appointment(payload)
 
-    # Look up the notification row that was just created so it can be sent
-    # asynchronously, outside of the booking transaction.
+    # Send the customer confirmation and the shop's alert asynchronously,
+    # outside of the booking transaction.
     with get_db() as conn:
-        notification = fetch_one(
+        notifications = fetch_all(
             conn,
-            """SELECT id FROM notifications
-               WHERE appointment_id = %s AND type = 'BOOKING_CONFIRMATION'
-               ORDER BY id DESC LIMIT 1""",
+            "SELECT id FROM notifications WHERE appointment_id = %s AND status = 'PENDING' ORDER BY id",
             (appointment["id"],),
         )
-    if notification:
+    for notification in notifications:
         background_tasks.add_task(send_notification_background, notification["id"])
 
     return appointment

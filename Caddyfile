@@ -11,3 +11,8 @@ api.{$DOMAIN} {
 	encode gzip
 	reverse_proxy backend:8000
 }
+
+# Short address for staff: admin.yourdomain opens the dashboard.
+admin.{$DOMAIN} {
+	redir https://{$DOMAIN}/admin
+}

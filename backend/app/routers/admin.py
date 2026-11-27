@@ -10,12 +10,15 @@ from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, status
 
-from app.booking import api_error
+from app.booking import SHOP_HOURS, api_error
 from app.database import execute, fetch_all, fetch_one, get_db
 from app.notifications import send_notification_background
 from app.schemas import (
+    AdminCreate,
     AdminLogin,
     AdminLoginOut,
+    AdminOut,
+    AdminUpdate,
     AppointmentOut,
     AppointmentStatusUpdate,
     BarberCreate,
@@ -32,7 +35,7 @@ from app.schemas import (
     WorkingHourOut,
     WorkingHoursUpdate,
 )
-from app.security import create_access_token, get_current_admin, verify_password
+from app.security import create_access_token, get_current_admin, hash_password, verify_password
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -56,6 +59,55 @@ def admin_login(payload: AdminLogin):
         "token_type": "bearer",
         "admin": {"id": admin["id"], "name": admin["name"], "email": admin["email"]},
     }
+
+
+# ---------------------------------------------------------------------
+# Admin accounts
+# ---------------------------------------------------------------------
+@router.get("/admins", response_model=list[AdminOut])
+def list_admins(admin=Depends(get_current_admin)):
+    with get_db() as conn:
+        return fetch_all(conn, "SELECT id, name, email FROM admin_user WHERE is_active = 1 ORDER BY id")
+
+
+@router.post("/admins", response_model=AdminOut, status_code=status.HTTP_201_CREATED)
+def create_admin(payload: AdminCreate, admin=Depends(get_current_admin)):
+    email = payload.email.lower()
+    with get_db() as conn:
+        if fetch_one(conn, "SELECT id FROM admin_user WHERE email = %s", (email,)):
+            raise api_error(status.HTTP_409_CONFLICT, "ADMIN_EXISTS", "An admin with that email already exists.")
+        admin_id = execute(
+            conn,
+            "INSERT INTO admin_user (name, email, password_hash, is_active) VALUES (%s, %s, %s, 1)",
+            (payload.name, email, hash_password(payload.password)),
+        )
+    return {"id": admin_id, "name": payload.name, "email": email}
+
+
+@router.patch("/admins/{admin_id}", response_model=AdminOut)
+def update_admin(admin_id: int, payload: AdminUpdate, admin=Depends(get_current_admin)):
+    email = payload.email.lower()
+    with get_db() as conn:
+        if not fetch_one(conn, "SELECT id FROM admin_user WHERE id = %s", (admin_id,)):
+            raise api_error(status.HTTP_404_NOT_FOUND, "ADMIN_NOT_FOUND", "Admin not found.")
+        if fetch_one(conn, "SELECT id FROM admin_user WHERE email = %s AND id <> %s", (email, admin_id)):
+            raise api_error(status.HTTP_409_CONFLICT, "ADMIN_EXISTS", "An admin with that email already exists.")
+        execute(conn, "UPDATE admin_user SET name = %s, email = %s WHERE id = %s", (payload.name, email, admin_id))
+        if payload.password:
+            execute(conn, "UPDATE admin_user SET password_hash = %s WHERE id = %s",
+                    (hash_password(payload.password), admin_id))
+    return {"id": admin_id, "name": payload.name, "email": email}
+
+
+@router.delete("/admins/{admin_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_admin(admin_id: int, admin=Depends(get_current_admin)):
+    # Blocking self-removal also means there is always at least one admin left.
+    if admin_id == admin["id"]:
+        raise api_error(status.HTTP_400_BAD_REQUEST, "CANNOT_REMOVE_SELF", "You cannot remove your own account.")
+    with get_db() as conn:
+        if not fetch_one(conn, "SELECT id FROM admin_user WHERE id = %s", (admin_id,)):
+            raise api_error(status.HTTP_404_NOT_FOUND, "ADMIN_NOT_FOUND", "Admin not found.")
+        execute(conn, "DELETE FROM admin_user WHERE id = %s", (admin_id,))
 
 
 # ---------------------------------------------------------------------
@@ -145,6 +197,13 @@ def update_branch(branch_id: int, payload: BranchUpdate, admin=Depends(get_curre
 # ---------------------------------------------------------------------
 # Barbers
 # ---------------------------------------------------------------------
+@router.get("/barbers", response_model=list[BarberOut])
+def list_all_barbers(admin=Depends(get_current_admin)):
+    # Includes deactivated barbers, so they can be edited or reactivated.
+    with get_db() as conn:
+        return fetch_all(conn, "SELECT * FROM barbers ORDER BY first_name, last_name")
+
+
 @router.post("/barbers", response_model=BarberOut, status_code=status.HTTP_201_CREATED)
 def create_barber(payload: BarberCreate, admin=Depends(get_current_admin)):
     with get_db() as conn:
@@ -161,6 +220,15 @@ def create_barber(payload: BarberCreate, admin=Depends(get_current_admin)):
         for service_id in payload.service_ids:
             execute(conn, "INSERT INTO barber_services (barber_id, service_id) VALUES (%s, %s)", (barber_id, service_id))
 
+        # Without working hours a barber can't be booked: start with shop hours.
+        for day, start, end in SHOP_HOURS:
+            execute(
+                conn,
+                """INSERT INTO barber_working_hours (barber_id, day_of_week, start_time, end_time, is_available)
+                   VALUES (%s, %s, %s, %s, 1)""",
+                (barber_id, day, start, end),
+            )
+
         return fetch_one(conn, "SELECT * FROM barbers WHERE id = %s", (barber_id,))
 
 
@@ -172,6 +240,23 @@ def update_barber(barber_id: int, payload: BarberUpdate, admin=Depends(get_curre
             raise api_error(status.HTTP_404_NOT_FOUND, "BARBER_NOT_FOUND", "Barber not found.")
 
         fields = payload.model_dump(exclude_unset=True, exclude={"service_ids"})
+        new_branch = fields.get("branch_id")
+        if new_branch is not None and new_branch != barber["branch_id"]:
+            if not fetch_one(conn, "SELECT id FROM branches WHERE id = %s", (new_branch,)):
+                raise api_error(status.HTTP_400_BAD_REQUEST, "BRANCH_NOT_FOUND", "Branch not found.")
+            upcoming = fetch_one(
+                conn,
+                """SELECT COUNT(*) AS n FROM appointments
+                   WHERE barber_id = %s AND status IN ('BOOKED','CONFIRMED') AND start_datetime >= NOW()""",
+                (barber_id,),
+            )
+            if upcoming["n"]:
+                raise api_error(
+                    status.HTTP_409_CONFLICT,
+                    "BARBER_HAS_BOOKINGS",
+                    f"This barber has {upcoming['n']} upcoming booking(s) at their current branch. "
+                    "Complete or cancel them before moving the barber.",
+                )
         if fields:
             set_clause = ", ".join(f"{key} = %s" for key in fields)
             execute(conn, f"UPDATE barbers SET {set_clause} WHERE id = %s", (*fields.values(), barber_id))
@@ -182,6 +267,31 @@ def update_barber(barber_id: int, payload: BarberUpdate, admin=Depends(get_curre
                 execute(conn, "INSERT INTO barber_services (barber_id, service_id) VALUES (%s, %s)", (barber_id, service_id))
 
         return fetch_one(conn, "SELECT * FROM barbers WHERE id = %s", (barber_id,))
+
+
+@router.delete("/barbers/{barber_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_barber(barber_id: int, admin=Depends(get_current_admin)):
+    with get_db() as conn:
+        # Locking the row stops a booking slipping in while we check.
+        if not fetch_one(conn, "SELECT id FROM barbers WHERE id = %s FOR UPDATE", (barber_id,)):
+            raise api_error(status.HTTP_404_NOT_FOUND, "BARBER_NOT_FOUND", "Barber not found.")
+        upcoming = fetch_one(
+            conn,
+            """SELECT COUNT(*) AS n FROM appointments
+               WHERE barber_id = %s AND status IN ('BOOKED','CONFIRMED') AND start_datetime >= NOW()""",
+            (barber_id,),
+        )
+        if upcoming["n"]:
+            raise api_error(
+                status.HTTP_409_CONFLICT,
+                "BARBER_HAS_BOOKINGS",
+                f"This barber has {upcoming['n']} upcoming booking(s). Cancel or complete them before removing.",
+            )
+        # Past bookings still point at the barber, so keep that record, hidden.
+        if fetch_one(conn, "SELECT id FROM appointments WHERE barber_id = %s LIMIT 1", (barber_id,)):
+            execute(conn, "UPDATE barbers SET is_active = 0 WHERE id = %s", (barber_id,))
+        else:
+            execute(conn, "DELETE FROM barbers WHERE id = %s", (barber_id,))
 
 
 # ---------------------------------------------------------------------
@@ -258,7 +368,7 @@ def create_time_off(barber_id: int, payload: TimeOffCreate, background_tasks: Ba
             message = (
                 f"Hi {customer['first_name']}, unfortunately your appointment on "
                 f"{appt['start_datetime'].strftime('%A %d %B %Y at %H:%M')} "
-                f"(ref {appt['booking_reference']}) has been cancelled because the barber became unavailable. "
+                f"(ref {appt['booking_reference']}) has been cancelled. "
                 f"Please rebook at your convenience."
             )
             notification_id = execute(

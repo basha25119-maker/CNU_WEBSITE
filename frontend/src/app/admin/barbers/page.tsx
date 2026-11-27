@@ -15,17 +15,20 @@ export default function AdminBarbersPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [selectedId, setSelectedId] = useState<number | "new" | null>(null);
+  const [newBranchId, setNewBranchId] = useState<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
 
   function reload() {
-    api.barbers().then(setBarbers).catch(() => {}).finally(() => setLoading(false));
+    if (!token) return;
+    api.adminBarbers(token).then((list) => setBarbers(list.filter((b) => b.is_active))).catch(() => {}).finally(() => setLoading(false));
   }
 
   useEffect(() => {
-    reload();
     api.branches().then(setBranches).catch(() => {});
     api.services().then(setServices).catch(() => {});
   }, []);
+
+  useEffect(reload, [token]);
 
   const selected = typeof selectedId === "number" ? barbers.find((b) => b.id === selectedId) ?? null : null;
 
@@ -33,7 +36,7 @@ export default function AdminBarbersPage() {
     <div>
       <div className="flex items-center justify-between">
         <h1 className="font-display text-3xl text-ink">Barbers</h1>
-        <Button type="button" size="sm" onClick={() => setSelectedId("new")}>
+        <Button type="button" size="sm" onClick={() => { setNewBranchId(undefined); setSelectedId("new"); }}>
           + New barber
         </Button>
       </div>
@@ -43,7 +46,6 @@ export default function AdminBarbersPage() {
           {loading && <p className="text-muted">Loading…</p>}
           {branches.map((branch) => {
             const list = barbers.filter((b) => b.branch_id === branch.id);
-            if (list.length === 0) return null;
             return (
               <div key={branch.id} className="mb-4">
                 <p className="mb-1 px-2 text-xs font-semibold uppercase tracking-wide text-gold">
@@ -59,9 +61,15 @@ export default function AdminBarbersPage() {
                     )}
                   >
                     {fullName(b.first_name, b.last_name)}
-                    {!b.is_active && <span className="ml-2 text-xs text-muted">(inactive)</span>}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => { setNewBranchId(branch.id); setSelectedId("new"); }}
+                  className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-gold"
+                >
+                  + Add barber here
+                </button>
               </div>
             );
           })}
@@ -70,6 +78,8 @@ export default function AdminBarbersPage() {
         <div>
           {selectedId === "new" && (
             <BarberForm
+              key={newBranchId ?? "any"}
+              initialBranchId={newBranchId}
               token={token}
               branches={branches}
               services={services}
@@ -86,6 +96,10 @@ export default function AdminBarbersPage() {
               branches={branches}
               services={services}
               token={token}
+              onRemoved={() => {
+                setBarbers((prev) => prev.filter((b) => b.id !== selected.id));
+                setSelectedId(null);
+              }}
               onSaved={(updated) => {
                 setBarbers((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
               }}
@@ -104,23 +118,23 @@ function BarberForm({
   token,
   branches,
   services,
-  initial,
+  initialBranchId,
   onSaved,
 }: {
   token: string | null;
   branches: Branch[];
   services: Service[];
-  initial?: Barber;
+  initialBranchId?: number;
   onSaved: (b: Barber) => void;
 }) {
-  const [branchId, setBranchId] = useState(initial?.branch_id ?? branches[0]?.id ?? 0);
-  const [firstName, setFirstName] = useState(initial?.first_name ?? "");
-  const [lastName, setLastName] = useState(initial?.last_name ?? "");
-  const [email, setEmail] = useState(initial?.email ?? "");
-  const [phone, setPhone] = useState(initial?.phone ?? "");
-  const [bio, setBio] = useState(initial?.bio ?? "");
-  const [imageUrl, setImageUrl] = useState(initial?.image_url ?? "");
-  const [serviceIds, setServiceIds] = useState<number[]>([]);
+  const [branchId, setBranchId] = useState(initialBranchId ?? branches[0]?.id ?? 0);
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [bio, setBio] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [serviceIds, setServiceIds] = useState<number[]>(() => services.map((s) => s.id));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -198,19 +212,34 @@ function BarberDetail({
   services,
   token,
   onSaved,
+  onRemoved,
 }: {
   barber: Barber;
   branches: Branch[];
   services: Service[];
   token: string | null;
   onSaved: (b: Barber) => void;
+  onRemoved: () => void;
 }) {
   const [firstName, setFirstName] = useState(barber.first_name);
   const [lastName, setLastName] = useState(barber.last_name);
+  const [branchId, setBranchId] = useState(barber.branch_id);
+  const [email, setEmail] = useState(barber.email ?? "");
+  // null until loaded, so saving can't wipe the list by accident.
+  const [serviceIds, setServiceIds] = useState<number[] | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [hoursError, setHoursError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .barberServices(barber.id)
+      .then((list) => setServiceIds(list.map((s) => s.id)))
+      .catch(() => setError("Could not load this barber's services."));
+  }, [barber.id]);
   const [phone, setPhone] = useState(barber.phone ?? "");
   const [bio, setBio] = useState(barber.bio ?? "");
   const [imageUrl, setImageUrl] = useState(barber.image_url ?? "");
-  const [isActive, setIsActive] = useState(barber.is_active);
+  const [removing, setRemoving] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -232,10 +261,10 @@ function BarberDetail({
       .then((data) => {
         const byDay = new Map(data.map((h) => [h.day_of_week, h]));
         setHours(
-          DAYS.map((_, i) => byDay.get(i) ?? { day_of_week: i, start_time: "09:00", end_time: "18:00", is_available: false })
+          DAYS.map((_, i) => byDay.get(i) ?? { day_of_week: i, start_time: "10:00", end_time: "21:00", is_available: false })
         );
       })
-      .catch(() => setHours(DAYS.map((_, i) => ({ day_of_week: i, start_time: "09:00", end_time: "18:00", is_available: false }))))
+      .catch(() => setHoursError("Could not load working hours. Reload the page before changing them."))
       .finally(() => setHoursLoading(false));
   }, [token, barber.id]);
 
@@ -243,16 +272,20 @@ function BarberDetail({
     if (!token) return;
     setSaving(true);
     setError(null);
+    setSaved(false);
     try {
       const updated = await api.adminUpdateBarber(token, barber.id, {
+        branch_id: branchId,
+        email: email.trim() || null,
+        ...(serviceIds ? { service_ids: serviceIds } : {}),
         first_name: firstName.trim(),
         last_name: lastName.trim(),
         phone: phone || null,
         bio: bio || null,
         image_url: imageUrl || null,
-        is_active: isActive,
       });
       onSaved(updated);
+      setSaved(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save.");
     } finally {
@@ -260,15 +293,30 @@ function BarberDetail({
     }
   }
 
+  async function remove() {
+    if (!token) return;
+    if (!window.confirm(`Remove ${fullName(barber.first_name, barber.last_name)}? This cannot be undone.`)) return;
+    setRemoving(true);
+    setError(null);
+    try {
+      await api.adminRemoveBarber(token, barber.id);
+      onRemoved();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to remove barber.");
+      setRemoving(false);
+    }
+  }
+
   async function saveHours() {
     if (!token) return;
     setHoursSaving(true);
+    setHoursError(null);
     try {
       const updated = await api.adminSetWorkingHours(token, barber.id, hours);
       const byDay = new Map(updated.map((h) => [h.day_of_week, h]));
       setHours(DAYS.map((_, i) => byDay.get(i) ?? hours[i]));
-    } catch {
-      // surfaced inline via disabled state; keep simple
+    } catch (err) {
+      setHoursError(err instanceof ApiError ? err.message : "Failed to save working hours.");
     } finally {
       setHoursSaving(false);
     }
@@ -302,17 +350,27 @@ function BarberDetail({
           <h2 className="font-display text-xl text-ink">
             {fullName(barber.first_name, barber.last_name)}
           </h2>
-          <label className="flex items-center gap-2 text-xs uppercase tracking-wide text-muted">
-            <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
-            Active
-          </label>
+          <button
+            type="button"
+            onClick={remove}
+            disabled={removing}
+            className="text-xs font-semibold uppercase tracking-wide text-danger disabled:opacity-40"
+          >
+            {removing ? "Removing…" : "Remove barber"}
+          </button>
         </div>
-        <p className="text-xs text-muted">
-          {branches.find((b) => b.id === barber.branch_id)?.name}
-        </p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-xs uppercase tracking-wide text-muted">Branch</span>
+            <select value={branchId} onChange={(e) => setBranchId(Number(e.target.value))} className="input">
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </select>
+          </label>
           <input value={firstName} onChange={(e) => setFirstName(e.target.value)} className="input" />
           <input value={lastName} onChange={(e) => setLastName(e.target.value)} className="input" />
+          <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="Email" className="input" />
           <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone" className="input" />
           <input
             value={imageUrl}
@@ -322,14 +380,35 @@ function BarberDetail({
           />
           <textarea value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Bio" className="input min-h-[80px] sm:col-span-2" />
         </div>
+        <p className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted">Offers these services</p>
+        <div className="mt-2 grid max-h-52 gap-1 overflow-y-auto sm:grid-cols-2">
+          {services.map((s) => (
+            <label key={s.id} className="flex items-center gap-2 text-sm text-ink-soft">
+              <input
+                type="checkbox"
+                disabled={!serviceIds}
+                checked={serviceIds?.includes(s.id) ?? false}
+                onChange={() =>
+                  setServiceIds((prev) =>
+                    prev && (prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id])
+                  )
+                }
+              />
+              {s.name}
+            </label>
+          ))}
+        </div>
+
         {error && <p className="mt-3 text-sm text-danger">{error}</p>}
+        {saved && <p className="mt-3 text-sm text-success">Barber saved.</p>}
         <Button type="button" size="sm" className="mt-4" onClick={saveProfile} disabled={saving}>
-          {saving ? "Saving…" : "Save profile"}
+          {saving ? "Saving…" : "Save barber"}
         </Button>
       </div>
 
       <div className="rounded-2xl border border-border bg-card p-6">
         <h3 className="font-display text-lg text-ink">Working hours</h3>
+        {hoursError && <p className="mt-3 text-sm text-danger">{hoursError}</p>}
         {hoursLoading ? (
           <p className="mt-3 text-muted">Loading…</p>
         ) : (
@@ -367,7 +446,7 @@ function BarberDetail({
                 </label>
               </div>
             ))}
-            <Button type="button" size="sm" className="mt-2" onClick={saveHours} disabled={hoursSaving}>
+            <Button type="button" size="sm" className="mt-2" onClick={saveHours} disabled={hoursSaving || hours.length === 0}>
               {hoursSaving ? "Saving…" : "Save hours"}
             </Button>
           </div>

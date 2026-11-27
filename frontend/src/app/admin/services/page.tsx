@@ -127,7 +127,7 @@ function NewServiceForm({ token, onCreated }: { token: string | null; onCreated:
   const [name, setName] = useState("");
   const [category, setCategory] = useState<ServiceCategory>("HAIRCUT");
   const [audience, setAudience] = useState<ServiceAudience>("ALL");
-  const [duration, setDuration] = useState("30");
+  const [duration, setDuration] = useState("35");
   const [price, setPrice] = useState("");
   const [priceType, setPriceType] = useState<"FIXED" | "ASK_IN_SHOP">("FIXED");
   const [saving, setSaving] = useState(false);

@@ -51,7 +51,6 @@ export async function Footer() {
           </h4>
           <ul className="mt-5 space-y-3 text-sm">
             <li><Link href="/styles" className="hover:text-gold">Styles &amp; Services</Link></li>
-            <li><Link href="/barbers" className="hover:text-gold">Our Barbers</Link></li>
             <li><Link href="/branches" className="hover:text-gold">Branches</Link></li>
             <li><Link href="/book" className="hover:text-gold">Book an Appointment</Link></li>
           </ul>

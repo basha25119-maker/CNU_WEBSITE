@@ -2,10 +2,10 @@
 Pydantic request/response models. Kept flat and close to the DB shape —
 no ORM models to mirror.
 """
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 # ---------------------------------------------------------------------
@@ -125,6 +125,14 @@ class WorkingHourEntry(BaseModel):
     end_time: time
     is_available: bool = True
 
+    @field_validator("start_time", "end_time", mode="before")
+    @classmethod
+    def from_database_time(cls, value):
+        # PyMySQL returns TIME columns as timedelta.
+        if isinstance(value, timedelta):
+            return (datetime.min + value).time()
+        return value
+
 
 class WorkingHoursUpdate(BaseModel):
     hours: list[WorkingHourEntry]
@@ -216,6 +224,25 @@ class AppointmentStatusUpdate(BaseModel):
 class AdminLogin(BaseModel):
     email: EmailStr
     password: str
+
+
+class AdminCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: EmailStr
+    password: str = Field(min_length=10, max_length=72)
+
+
+class AdminUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: EmailStr
+    # Omit to keep the current password.
+    password: Optional[str] = Field(default=None, min_length=10, max_length=72)
+
+
+class AdminOut(BaseModel):
+    id: int
+    name: str
+    email: str
 
 
 class AdminLoginOut(BaseModel):

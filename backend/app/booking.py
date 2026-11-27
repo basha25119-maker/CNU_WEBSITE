@@ -24,6 +24,9 @@ from app.database import execute, fetch_all, fetch_one, get_connection
 
 ACTIVE_STATUSES = ("BOOKED", "CONFIRMED")
 
+# (day_of_week 0=Sunday, opens, closes)
+SHOP_HOURS = [(0, "10:00", "20:00")] + [(day, "10:00", "21:00") for day in range(1, 7)]
+
 # All working hours, time-off, and appointment times in the database are
 # naive wall-clock times in the shop's own timezone (no UTC conversion
 # anywhere in storage or in the availability calculation). Browsers,
@@ -131,7 +134,7 @@ def _slots_for_barber(connection, barber_id: int, duration_minutes: int, target_
 
     day_start = datetime.combine(target_date, _as_time(working_hours["start_time"]))
     day_end = datetime.combine(target_date, _as_time(working_hours["end_time"]))
-    interval = timedelta(minutes=settings.SLOT_INTERVAL_MINUTES)
+    # Slots are back to back: each one is as long as the service.
     duration = timedelta(minutes=duration_minutes)
     now = datetime.now()
 
@@ -156,7 +159,7 @@ def _slots_for_barber(connection, barber_id: int, duration_minutes: int, target_
                     break
 
         result[slot_start.strftime("%H:%M")] = available
-        cursor_time += interval
+        cursor_time += duration
 
     return result
 
@@ -175,7 +178,7 @@ def calculate_availability(
     """
     service = fetch_one(
         connection,
-        "SELECT id, duration_minutes, is_active FROM services WHERE id = %s",
+        "SELECT id, name, duration_minutes, is_active FROM services WHERE id = %s",
         (service_id,),
     )
     if not service:
@@ -270,6 +273,8 @@ def _find_booking_conflict(connection, barber_id: int, day_of_week: int, start_d
     working_end = datetime.combine(start_dt.date(), _as_time(working_hours["end_time"]))
     if start_dt < working_start or end_dt > working_end:
         return api_error(status.HTTP_400_BAD_REQUEST, "OUTSIDE_WORKING_HOURS", "The selected time is outside the barber's working hours.")
+    if (start_dt - working_start) % (end_dt - start_dt):
+        return api_error(status.HTTP_400_BAD_REQUEST, "OUTSIDE_WORKING_HOURS", "Please choose one of the listed time slots.")
 
     time_off_conflict = fetch_one(
         connection,
@@ -319,7 +324,7 @@ def create_appointment(payload) -> dict:
 
         branch = fetch_one(
             connection,
-            "SELECT id, is_active FROM branches WHERE id = %s",
+            "SELECT id, name, is_active FROM branches WHERE id = %s",
             (payload.branch_id,),
         )
         if not branch or not branch["is_active"]:
@@ -328,7 +333,7 @@ def create_appointment(payload) -> dict:
 
         service = fetch_one(
             connection,
-            "SELECT id, duration_minutes, is_active FROM services WHERE id = %s",
+            "SELECT id, name, duration_minutes, is_active FROM services WHERE id = %s",
             (payload.service_id,),
         )
         if not service:
@@ -460,6 +465,26 @@ def create_appointment(payload) -> dict:
                VALUES (%s, %s, 'BOOKING_CONFIRMATION', 'EMAIL', %s, %s, %s, 'PENDING')""",
             (appointment_id, customer_id, payload.customer.email, "Your booking is confirmed", notification_message),
         )
+
+        if settings.OWNER_NOTIFICATION_EMAIL:
+            owner_message = "\n".join([
+                f"New booking {booking_reference}",
+                f"When: {start_dt.strftime('%A %d %B %Y at %H:%M')}",
+                f"Branch: {branch['name']}",
+                f"Service: {service['name']}",
+                f"Customer: {payload.customer.first_name} {payload.customer.last_name}",
+                f"Phone: {payload.customer.phone}",
+                f"Email: {payload.customer.email}",
+                f"Notes: {payload.customer_notes or '-'}",
+            ])
+            execute(
+                connection,
+                """INSERT INTO notifications
+                   (appointment_id, customer_id, type, channel, recipient, subject, message, status)
+                   VALUES (%s, %s, 'BOOKING_ALERT', 'EMAIL', %s, %s, %s, 'PENDING')""",
+                (appointment_id, customer_id, settings.OWNER_NOTIFICATION_EMAIL,
+                 f"New booking {booking_reference}", owner_message),
+            )
 
         connection.commit()
 

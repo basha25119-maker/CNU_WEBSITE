@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
+from app.owner_actions import router as owner_router
 from app.routers import admin, public
 
 app = FastAPI(
@@ -60,6 +61,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     )
 
 
+app.include_router(owner_router)
 app.include_router(public.router)
 app.include_router(admin.router)
 
