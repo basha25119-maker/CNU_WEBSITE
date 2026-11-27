@@ -30,3 +30,6 @@ frontend/npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# --- Deployment ---
+backend/certs/

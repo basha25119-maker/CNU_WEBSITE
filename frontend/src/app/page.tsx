@@ -85,7 +85,7 @@ export default async function HomePage() {
               <p className="mt-8 text-lg text-cream/80 text-shadow-soft">
                 Two chairs. One uncompromising standard. Book precision fades,
                 beard sculpting and classic grooming across our Ilford and
-                Barking branches — in under a minute, no account required.
+                Barking branches in under a minute, no account required.
               </p>
             </Reveal>
             <Reveal delay={0.24} className="mt-10 flex flex-wrap gap-4">
@@ -100,7 +100,7 @@ export default async function HomePage() {
             <Reveal delay={0.32} className="mt-14 grid grid-cols-3 gap-8 border-t border-cream/15 pt-8">
               <Stat value={`${branchList.length || 2}`} label="Branches" />
               <Stat value={`${barberList.length || 8}+`} label="Master Barbers" />
-              <Stat value="Mon–Sat" label="Open Weekly" />
+              <Stat value="Mon–Sun" label="Open Weekly" />
             </Reveal>
           </div>
         </Container>
@@ -132,12 +132,12 @@ export default async function HomePage() {
                 filter: "brightness(0.75) contrast(1.1) saturate(0.9)",
               }}
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/10 to-transparent" />
+            {/* <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/10 to-transparent" />
             <div className="absolute inset-0 bg-noise" />
             <div className="absolute bottom-8 left-8 right-8 rounded-2xl bg-cream/95 p-6 backdrop-blur">
               <p className="font-display text-2xl text-ink">15+ years</p>
               <p className="text-sm text-muted">of combined chair experience across both branches</p>
-            </div>
+            </div> */}
           </Reveal>
 
           <div>
