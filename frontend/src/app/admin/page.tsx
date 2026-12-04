@@ -59,6 +59,15 @@ export default function AdminAppointmentsPage() {
 
   async function updateStatus(id: number, status: AppointmentStatus) {
     if (!token) return;
+    const current = appointments.find((a) => a.id === id);
+    if (
+      status === "CANCELLED" &&
+      current &&
+      ["BOOKED", "CONFIRMED"].includes(current.status) &&
+      !window.confirm(`Cancel ${current.booking_reference}? The customer will be emailed.`)
+    ) {
+      return;
+    }
     setUpdating(id);
     try {
       const updated = await api.adminUpdateAppointmentStatus(token, id, status);

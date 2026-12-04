@@ -12,7 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, status
 
 from app.booking import SHOP_HOURS, api_error
 from app.database import execute, fetch_all, fetch_one, get_db
-from app.notifications import send_notification_background
+from app.notifications import queue_cancellation, send_notification_background
 from app.schemas import (
     AdminCreate,
     AdminLogin,
@@ -155,7 +155,12 @@ def get_appointment(appointment_id: int, admin=Depends(get_current_admin)):
 
 
 @router.patch("/appointments/{appointment_id}/status", response_model=AppointmentOut)
-def update_appointment_status(appointment_id: int, payload: AppointmentStatusUpdate, admin=Depends(get_current_admin)):
+def update_appointment_status(
+    appointment_id: int,
+    payload: AppointmentStatusUpdate,
+    background_tasks: BackgroundTasks,
+    admin=Depends(get_current_admin),
+):
     if payload.status not in VALID_STATUS_TRANSITIONS:
         raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "INVALID_STATUS", "Unknown appointment status.")
 
@@ -172,6 +177,24 @@ def update_appointment_status(appointment_id: int, payload: AppointmentStatusUpd
             (appointment_id, appointment["status"], payload.status, payload.notes),
         )
         updated = fetch_one(conn, "SELECT * FROM appointments WHERE id = %s", (appointment_id,))
+
+        # Cancelling a booking that is still to come tells the customer.
+        notification_id = None
+        if (
+            payload.status == "CANCELLED"
+            and appointment["status"] in ("BOOKED", "CONFIRMED")
+            and appointment["start_datetime"] > datetime.now()
+        ):
+            customer = fetch_one(conn, "SELECT first_name, email FROM customers WHERE id = %s", (appointment["customer_id"],))
+            if customer:
+                notification_id = queue_cancellation(
+                    conn, appointment_id, appointment["customer_id"], customer["first_name"],
+                    customer["email"], appointment["start_datetime"], appointment["booking_reference"],
+                )
+
+    # Sent once the status change above has been saved.
+    if notification_id:
+        background_tasks.add_task(send_notification_background, notification_id)
 
     return updated
 

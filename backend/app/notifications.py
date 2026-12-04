@@ -42,6 +42,22 @@ def send_notification_background(notification_id: int) -> None:
             )
 
 
+def queue_cancellation(conn, appointment_id: int, customer_id: int, first_name: str, email: str,
+                       start, reference: str) -> int:
+    """Records the cancellation email for the customer; the caller sends it after committing."""
+    message = (
+        f"Hi {first_name}, we're sorry, your appointment on {start:%A %d %B %Y at %H:%M} "
+        f"(ref {reference}) has been cancelled. Please book another time."
+    )
+    return execute(
+        conn,
+        """INSERT INTO notifications
+           (appointment_id, customer_id, type, channel, recipient, subject, message, status)
+           VALUES (%s, %s, 'BOOKING_CANCELLED', 'EMAIL', %s, %s, %s, 'PENDING')""",
+        (appointment_id, customer_id, email, "Your appointment was cancelled", message),
+    )
+
+
 def _build_html(conn, notification: dict):
     """Styled version of the email, or None to send the plain text only."""
     if not notification.get("appointment_id"):

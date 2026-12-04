@@ -15,7 +15,7 @@ from jose import JWTError, jwt
 
 from app.config import settings
 from app.database import execute, fetch_one, get_db
-from app.notifications import send_notification_background
+from app.notifications import queue_cancellation, send_notification_background
 
 router = APIRouter(prefix="/api/owner", tags=["owner"])
 
@@ -143,17 +143,9 @@ def apply(token: str, action: Action, background_tasks: BackgroundTasks):
             (appointment_id, booking["status"], new_status),
         )
         if action == "cancel":
-            message = (
-                f"Hi {booking['first_name']}, we're sorry, your appointment on "
-                f"{booking['start_datetime']:%A %d %B %Y at %H:%M} (ref {booking['booking_reference']}) "
-                f"has been cancelled. Please book another time."
-            )
-            notification_id = execute(
-                conn,
-                """INSERT INTO notifications
-                   (appointment_id, customer_id, type, channel, recipient, subject, message, status)
-                   VALUES (%s, %s, 'BOOKING_CANCELLED', 'EMAIL', %s, %s, %s, 'PENDING')""",
-                (appointment_id, booking["customer_id"], booking["email"], "Your appointment was cancelled", message),
+            notification_id = queue_cancellation(
+                conn, appointment_id, booking["customer_id"], booking["first_name"],
+                booking["email"], booking["start_datetime"], booking["booking_reference"],
             )
 
     # Sent after the transaction above has committed.
