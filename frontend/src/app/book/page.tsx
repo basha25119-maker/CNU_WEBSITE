@@ -24,7 +24,7 @@ export default async function BookPage({
           Reserve your chair
         </h1>
         <p className="mt-4 max-w-xl text-ink-soft">
-          Four quick steps — no account, no payment. Your confirmation and
+          Five quick steps — no account, no payment. Your confirmation and
           booking reference arrive at the end.
         </p>
 

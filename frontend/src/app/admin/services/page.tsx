@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, imageUrl } from "@/lib/api";
 import { useAdminSession } from "@/lib/adminAuth";
 import type { Service, ServiceAudience, ServiceCategory } from "@/lib/types";
 import { CATEGORY_LABELS } from "@/lib/utils";
@@ -64,6 +64,19 @@ function ServiceRow({
   const [isActive, setIsActive] = useState(service.is_active);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  async function changePhoto(action: () => Promise<Service>) {
+    setUploading(true);
+    setError(null);
+    try {
+      onSaved(await action());
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not change the photo.");
+    } finally {
+      setUploading(false);
+    }
+  }
 
   async function save() {
     if (!token) return;
@@ -117,6 +130,44 @@ function ServiceRow({
       <Button type="button" size="sm" onClick={save} disabled={saving}>
         {saving ? "…" : "Save"}
       </Button>
+      <div className="col-span-full flex flex-wrap items-center gap-4">
+        {service.image_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={imageUrl(service.image_url, "")} alt={service.name} className="h-14 w-20 rounded-lg object-cover" />
+        ) : (
+          <span className="flex h-14 w-20 items-center justify-center rounded-lg bg-cream-deep text-[10px] text-muted">
+            No photo
+          </span>
+        )}
+        <label className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-gold">
+          {uploading ? "Please wait…" : service.image_url ? "Replace photo" : "Add photo"}
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="sr-only"
+            disabled={uploading || !token}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file && token) changePhoto(() => api.adminUploadServiceImage(token, service.id, file));
+            }}
+          />
+        </label>
+        {service.image_url && (
+          <button
+            type="button"
+            disabled={uploading || !token}
+            className="text-xs font-semibold uppercase tracking-wide text-danger"
+            onClick={() => {
+              if (token && window.confirm(`Remove the photo from ${service.name}?`)) {
+                changePhoto(() => api.adminUpdateService(token, service.id, { image_url: null }));
+              }
+            }}
+          >
+            Remove photo
+          </button>
+        )}
+      </div>
       {error && <p className="col-span-full text-xs text-danger">{error}</p>}
     </div>
   );
@@ -130,6 +181,7 @@ function NewServiceForm({ token, onCreated }: { token: string | null; onCreated:
   const [duration, setDuration] = useState("35");
   const [price, setPrice] = useState("");
   const [priceType, setPriceType] = useState<"FIXED" | "ASK_IN_SHOP">("FIXED");
+  const [photo, setPhoto] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -138,7 +190,7 @@ function NewServiceForm({ token, onCreated }: { token: string | null; onCreated:
     setSaving(true);
     setError(null);
     try {
-      await api.adminCreateService(token, {
+      const created = await api.adminCreateService(token, {
         name: name.trim(),
         category,
         audience,
@@ -146,9 +198,21 @@ function NewServiceForm({ token, onCreated }: { token: string | null; onCreated:
         price: priceType === "ASK_IN_SHOP" ? null : Number(price) || null,
         price_type: priceType,
       });
+      let photoFailed: string | null = null;
+      if (photo) {
+        try {
+          await api.adminUploadServiceImage(token, created.id, photo);
+        } catch (err) {
+          photoFailed = err instanceof ApiError ? err.message : "Upload failed.";
+        }
+      }
       setName("");
       setPrice("");
+      setPhoto(null);
       onCreated();
+      if (photoFailed) {
+        window.alert(`The service was created, but the photo was not added: ${photoFailed}`);
+      }
       setOpen(false);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to create service.");
@@ -186,6 +250,15 @@ function NewServiceForm({ token, onCreated }: { token: string | null; onCreated:
       {priceType === "FIXED" && (
         <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Price (£)" className="input" />
       )}
+      <label className="block text-xs text-muted sm:col-span-3">
+        Photo (optional): JPG, PNG or WebP, landscape, up to 5 MB
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          onChange={(e) => setPhoto(e.target.files?.[0] ?? null)}
+          className="mt-1 block text-sm text-ink-soft"
+        />
+      </label>
       {error && <p className="text-xs text-danger sm:col-span-3">{error}</p>}
       <div className="flex gap-2 sm:col-span-3">
         <Button type="button" size="sm" onClick={create} disabled={saving}>

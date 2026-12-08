@@ -5,10 +5,12 @@ valid bearer token via get_current_admin.
 There is exactly ONE admin account in V1 — no roles, no per-branch
 permissions, no admin-management endpoints.
 """
+import os
+import secrets
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, UploadFile, status
 
 from app.booking import SHOP_HOURS, api_error
 from app.database import execute, fetch_all, fetch_one, get_db
@@ -38,6 +40,12 @@ from app.schemas import (
 from app.security import create_access_token, get_current_admin, hash_password, verify_password
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+SERVICE_IMAGES_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "images", "services"
+)
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+UPLOAD_PREFIX = "upload-"
 
 VALID_STATUS_TRANSITIONS = {"BOOKED", "CONFIRMED", "COMPLETED", "CANCELLED", "NO_SHOW"}
 
@@ -152,6 +160,38 @@ def get_appointment(appointment_id: int, admin=Depends(get_current_admin)):
     if not appointment:
         raise api_error(status.HTTP_404_NOT_FOUND, "APPOINTMENT_NOT_FOUND", "Appointment not found.")
     return appointment
+
+
+@router.get("/appointments/{appointment_id}/details")
+def get_appointment_details(appointment_id: int, admin=Depends(get_current_admin)):
+    """One booking with the customer, service, barber, branch and emails."""
+    with get_db() as conn:
+        details = fetch_one(
+            conn,
+            """SELECT a.id, a.booking_reference, a.status, a.start_datetime, a.end_datetime,
+                      a.customer_notes, a.created_at,
+                      c.first_name, c.last_name, c.email, c.phone,
+                      s.name AS service_name, s.price, s.price_type,
+                      TIMESTAMPDIFF(MINUTE, a.start_datetime, a.end_datetime) AS duration_minutes,
+                      CONCAT(b.first_name, ' ', b.last_name) AS barber_name,
+                      br.name AS branch_name
+               FROM appointments a
+               JOIN customers c ON c.id = a.customer_id
+               JOIN services s ON s.id = a.service_id
+               JOIN barbers b ON b.id = a.barber_id
+               JOIN branches br ON br.id = a.branch_id
+               WHERE a.id = %s""",
+            (appointment_id,),
+        )
+        if not details:
+            raise api_error(status.HTTP_404_NOT_FOUND, "APPOINTMENT_NOT_FOUND", "Appointment not found.")
+        details["price"] = float(details["price"]) if details["price"] is not None else None
+        details["emails"] = fetch_all(
+            conn,
+            "SELECT type, status FROM notifications WHERE appointment_id = %s ORDER BY id",
+            (appointment_id,),
+        )
+    return details
 
 
 @router.patch("/appointments/{appointment_id}/status", response_model=AppointmentOut)
@@ -436,7 +476,55 @@ def create_service(payload: ServiceCreate, admin=Depends(get_current_admin)):
             (payload.category, payload.audience, payload.name, payload.description,
              payload.duration_minutes, payload.price, payload.price_type, payload.image_url),
         )
+        execute(
+            conn,
+            "INSERT INTO barber_services (barber_id, service_id) SELECT id, %s FROM barbers WHERE is_active = 1",
+            (service_id,),
+        )
         return fetch_one(conn, "SELECT * FROM services WHERE id = %s", (service_id,))
+
+
+def _image_extension(data: bytes) -> Optional[str]:
+    """Decided from the file's own contents, never from its name."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+@router.post("/services/{service_id}/image", response_model=ServiceOut)
+def upload_service_image(service_id: int, file: UploadFile = File(...), admin=Depends(get_current_admin)):
+    data = file.file.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise api_error(status.HTTP_400_BAD_REQUEST, "IMAGE_TOO_LARGE", "The photo must be 5 MB or smaller.")
+    extension = _image_extension(data)
+    if not extension:
+        raise api_error(status.HTTP_400_BAD_REQUEST, "IMAGE_TYPE", "Please choose a JPG, PNG or WebP photo.")
+
+    with get_db() as conn:
+        service = fetch_one(conn, "SELECT image_url FROM services WHERE id = %s", (service_id,))
+        if not service:
+            raise api_error(status.HTTP_404_NOT_FOUND, "SERVICE_NOT_FOUND", "Service not found.")
+
+        # A new name each time, so browsers never show the previous photo.
+        name = f"{UPLOAD_PREFIX}{service_id}-{secrets.token_hex(6)}.{extension}"
+        os.makedirs(SERVICE_IMAGES_DIR, exist_ok=True)
+        with open(os.path.join(SERVICE_IMAGES_DIR, name), "wb") as handle:
+            handle.write(data)
+        execute(conn, "UPDATE services SET image_url = %s WHERE id = %s", (f"/images/services/{name}", service_id))
+        updated = fetch_one(conn, "SELECT * FROM services WHERE id = %s", (service_id,))
+
+    # Tidy up the replaced upload. Photos that came with the project are left alone.
+    previous = os.path.basename(service["image_url"] or "")
+    if previous.startswith(UPLOAD_PREFIX):
+        try:
+            os.remove(os.path.join(SERVICE_IMAGES_DIR, previous))
+        except OSError:
+            pass
+    return updated
 
 
 @router.patch("/services/{service_id}", response_model=ServiceOut)

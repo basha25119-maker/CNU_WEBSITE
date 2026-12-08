@@ -149,3 +149,24 @@ export interface WorkingHour {
   end_time: string;
   is_available: boolean;
 }
+
+export interface AppointmentDetails {
+  id: number;
+  booking_reference: string;
+  status: AppointmentStatus;
+  start_datetime: string;
+  end_datetime: string;
+  customer_notes: string | null;
+  created_at: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  service_name: string;
+  price: number | null;
+  price_type: "FIXED" | "ASK_IN_SHOP";
+  duration_minutes: number;
+  barber_name: string;
+  branch_name: string;
+  emails: { type: string; status: string }[];
+}

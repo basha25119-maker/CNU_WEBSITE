@@ -150,8 +150,8 @@ export default async function HomePage() {
                 Every appointment at CNU Barbers is built around precision:
                 consultation first, sharp technical execution second, and a
                 finish that holds. Choose your branch,
-                your style and a time, and we&apos;ll match you with a barber
-                who&apos;s free and right for the job.
+                your style, your barber
+                and a time that suits you.
               </p>
             </Reveal>
             <Reveal delay={0.24} className="mt-8 flex flex-wrap gap-4">

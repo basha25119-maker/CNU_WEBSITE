@@ -1,6 +1,7 @@
 import {
   ApiError,
   Appointment,
+  AppointmentDetails,
   AppointmentCreate,
   AdminInfo,
   AdminLoginResponse,
@@ -40,8 +41,9 @@ async function request<T>(
   options: RequestInit = {},
   token?: string | null
 ): Promise<T> {
+  // For file uploads the browser must set the content type itself.
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
     ...(options.headers as Record<string, string> | undefined),
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -181,6 +183,9 @@ export const api = {
   adminAppointment: (token: string, id: number) =>
     request<Appointment>(`/api/admin/appointments/${id}`, {}, token),
 
+  adminAppointmentDetails: (token: string, id: number) =>
+    request<AppointmentDetails>(`/api/admin/appointments/${id}/details`, {}, token),
+
   adminUpdateAppointmentStatus: (
     token: string,
     id: number,
@@ -250,6 +255,12 @@ export const api = {
       { method: "POST", body: JSON.stringify(payload) },
       token
     ),
+
+  adminUploadServiceImage: (token: string, id: number, file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return request<Service>(`/api/admin/services/${id}/image`, { method: "POST", body }, token);
+  },
 
   adminUpdateService: (
     token: string,

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import type {
   AvailabilitySlot,
+  Barber,
   Branch,
   Service,
 } from "@/lib/types";
@@ -15,6 +16,7 @@ import {
   formatFriendlyDate,
   formatPrice,
   formatSlotTime,
+  fullName,
 } from "@/lib/utils";
 import { ProgressBar } from "./ProgressBar";
 import { Calendar } from "./Calendar";
@@ -25,8 +27,10 @@ const ERROR_MESSAGES: Record<string, string> = {
     "That time was just taken by someone else. Pick another slot below.",
   APPOINTMENT_IN_PAST: "That time has already passed — please choose another.",
   OUTSIDE_WORKING_HOURS: "That time falls outside working hours. Please choose another slot.",
-  BARBER_TIME_OFF: "That time is no longer available. Please choose another slot.",
-  SERVICE_NOT_OFFERED: "That style isn't available at this branch. Please pick another.",
+  BARBER_TIME_OFF: "That barber isn't available then. Please choose another slot.",
+  SERVICE_NOT_OFFERED: "That combination isn't available — please pick a different barber or style.",
+  BARBER_BRANCH_MISMATCH: "That barber isn't at this branch — please start again.",
+  BARBER_INACTIVE: "That barber is no longer available — please choose another.",
   BRANCH_INACTIVE: "This branch is currently unavailable.",
   SERVICE_INACTIVE: "That style is no longer available.",
 };
@@ -53,9 +57,13 @@ export function BookingWizard({
   const [loadingBranches, setLoadingBranches] = useState(true);
   const [services, setServices] = useState<Service[]>([]);
   const [loadingServices, setLoadingServices] = useState(true);
+  const [barbers, setBarbers] = useState<Barber[]>([]);
+  const [loadingBarbers, setLoadingBarbers] = useState(false);
+
   // Selections
   const [branchId, setBranchId] = useState<number | null>(initialBranchId ?? null);
   const [serviceId, setServiceId] = useState<number | null>(initialServiceId ?? null);
+  const [barberId, setBarberId] = useState<number | null>(null);
   const [date, setDate] = useState<string | null>(null);
   const [slot, setSlot] = useState<AvailabilitySlot | null>(null);
   const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
@@ -85,25 +93,73 @@ export function BookingWizard({
       .finally(() => setLoadingServices(false));
   }, []);
 
-  // Fetch availability whenever branch/service/date change.
+  // Load barbers whenever the branch changes.
   useEffect(() => {
-    if (!branchId || !serviceId || !date) return;
+    if (branchId == null) return;
+    setLoadingBarbers(true);
+    api
+      .barbers(branchId)
+      .then(setBarbers)
+      .catch(() => setBarbers([]))
+      .finally(() => setLoadingBarbers(false));
+  }, [branchId]);
+
+  // Determine which barbers (at this branch) actually offer the selected service.
+  const [barberServiceMap, setBarberServiceMap] = useState<Record<number, Set<number>>>({});
+  useEffect(() => {
+    if (barbers.length === 0) return;
+    let cancelled = false;
+    Promise.all(
+      barbers.map((b) =>
+        api
+          .barberServices(b.id)
+          .then((list) => [b.id, new Set(list.map((s) => s.id))] as const)
+          .catch(() => [b.id, new Set<number>()] as const)
+      )
+    ).then((entries) => {
+      if (cancelled) return;
+      const map: Record<number, Set<number>> = {};
+      entries.forEach(([id, set]) => (map[id] = set));
+      setBarberServiceMap(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [barbers]);
+
+  // Fetch availability whenever branch/service/barber/date change.
+  useEffect(() => {
+    if (!branchId || !serviceId || !barberId || !date) return;
     setLoadingSlots(true);
     setAvailabilityError(null);
     setSlot(null);
     api
-      .availability({ branch_id: branchId, service_id: serviceId, date })
+      .availability({
+        branch_id: branchId,
+        service_id: serviceId,
+        date,
+        barber_id: barberId,
+      })
       .then((res) => setSlots(res.slots))
       .catch((err) => {
         setSlots([]);
         setAvailabilityError(friendlyError(err));
       })
       .finally(() => setLoadingSlots(false));
-  }, [branchId, serviceId, date]);
+  }, [branchId, serviceId, barberId, date]);
 
   const selectedBranch = branches.find((b) => b.id === branchId) ?? null;
   const selectedService = services.find((s) => s.id === serviceId) ?? null;
+  const selectedBarber = barbers.find((b) => b.id === barberId) ?? null;
   const visibleServices = services.filter((s) => s.is_active);
+
+  const eligibleBarbers = useMemo(() => {
+    if (!serviceId) return barbers;
+    return barbers.filter((b) => {
+      const set = barberServiceMap[b.id];
+      return set ? set.has(serviceId) : true;
+    });
+  }, [barbers, barberServiceMap, serviceId]);
 
   function canProceed(): boolean {
     switch (step) {
@@ -112,8 +168,10 @@ export function BookingWizard({
       case 1:
         return serviceId != null;
       case 2:
-        return date != null && slot != null;
+        return barberId != null;
       case 3:
+        return date != null && slot != null;
+      case 4:
         return (
           firstName.trim().length > 0 &&
           lastName.trim().length > 0 &&
@@ -126,12 +184,13 @@ export function BookingWizard({
   }
 
   async function handleSubmit() {
-    if (!branchId || !serviceId || !date || !slot) return;
+    if (!branchId || !serviceId || !barberId || !date || !slot) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
       const appointment = await api.createAppointment({
         branch_id: branchId,
+        barber_id: barberId,
         service_id: serviceId,
         start_datetime: `${date}T${slot.start}:00`,
         customer: {
@@ -148,7 +207,12 @@ export function BookingWizard({
       if (err instanceof ApiError && err.code === "BOOKING_CONFLICT" && date) {
         // Refresh availability so the stale slot disappears immediately.
         api
-          .availability({ branch_id: branchId, service_id: serviceId, date })
+          .availability({
+            branch_id: branchId,
+            service_id: serviceId,
+            date,
+            barber_id: barberId,
+          })
           .then((res) => setSlots(res.slots))
           .catch(() => {});
       }
@@ -167,7 +231,11 @@ export function BookingWizard({
             branches={branches}
             loading={loadingBranches}
             selected={branchId}
-            onSelect={setBranchId}
+            onSelect={(id) => {
+              setBranchId(id);
+              setBarberId(null);
+              setSlot(null);
+            }}
           />
         )}
 
@@ -176,11 +244,24 @@ export function BookingWizard({
             services={visibleServices}
             loading={loadingServices}
             selected={serviceId}
-            onSelect={setServiceId}
+            onSelect={(id) => {
+              setServiceId(id);
+              setBarberId(null);
+              setSlot(null);
+            }}
           />
         )}
 
         {step === 2 && (
+          <StepBarber
+            barbers={eligibleBarbers}
+            loading={loadingBarbers}
+            selected={barberId}
+            onSelect={setBarberId}
+          />
+        )}
+
+        {step === 3 && (
           <StepDateTime
             date={date}
             onDateChange={setDate}
@@ -192,7 +273,7 @@ export function BookingWizard({
           />
         )}
 
-        {step === 3 && (
+        {step === 4 && (
           <StepDetails
             firstName={firstName}
             lastName={lastName}
@@ -207,6 +288,7 @@ export function BookingWizard({
             summary={{
               branch: selectedBranch,
               service: selectedService,
+              barber: selectedBarber,
               date,
               slot,
             }}
@@ -226,11 +308,11 @@ export function BookingWizard({
           Back
         </Button>
 
-        {step < 3 ? (
+        {step < 4 ? (
           <Button
             type="button"
             disabled={!canProceed()}
-            onClick={() => setStep((s) => Math.min(3, s + 1))}
+            onClick={() => setStep((s) => Math.min(4, s + 1))}
           >
             Continue
           </Button>
@@ -373,7 +455,54 @@ function StepService({
 }
 
 // -----------------------------------------------------------------------
-// Step 3 — Date & time
+// Step 3 — Barber preference
+// -----------------------------------------------------------------------
+function StepBarber({
+  barbers,
+  loading,
+  selected,
+  onSelect,
+}: {
+  barbers: Barber[];
+  loading: boolean;
+  selected: number | null;
+  onSelect: (id: number) => void;
+}) {
+  return (
+    <div>
+      <StepHeading title="Choose your barber" />
+      {loading ? (
+        <StepSkeleton />
+      ) : barbers.length === 0 ? (
+        <EmptyState message="No barbers are available for this style at this branch yet. Please go back and choose another branch or style." />
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {barbers.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              onClick={() => onSelect(b.id)}
+              className={cn(
+                "rounded-2xl border p-6 text-left transition-all",
+                selected === b.id ? "border-ink bg-ink text-cream" : "border-border bg-card hover:border-gold"
+              )}
+            >
+              <p className="font-display text-lg">{fullName(b.first_name, b.last_name)}</p>
+              {b.bio && (
+                <p className={cn("mt-2 line-clamp-2 text-xs", selected === b.id ? "text-cream/60" : "text-muted")}>
+                  {b.bio}
+                </p>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// -----------------------------------------------------------------------
+// Step 4 — Date & time
 // -----------------------------------------------------------------------
 function StepDateTime({
   date,
@@ -443,7 +572,7 @@ function StepDateTime({
 }
 
 // -----------------------------------------------------------------------
-// Step 4 — Customer details
+// Step 5 — Customer details
 // -----------------------------------------------------------------------
 function StepDetails({
   firstName,
@@ -472,6 +601,7 @@ function StepDetails({
   summary: {
     branch: Branch | null;
     service: Service | null;
+    barber: Barber | null;
     date: string | null;
     slot: AvailabilitySlot | null;
   };
@@ -522,7 +652,7 @@ function StepDetails({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 className="input min-h-[96px] resize-none"
-                placeholder="Anything we should know?"
+                placeholder="Anything your barber should know?"
               />
             </Field>
           </div>
@@ -542,6 +672,14 @@ function StepDetails({
         <dl className="mt-4 space-y-3 text-sm">
           <SummaryRow label="Branch" value={summary.branch?.name ?? "—"} />
           <SummaryRow label="Style" value={summary.service?.name ?? "—"} />
+          <SummaryRow
+            label="Barber"
+            value={
+              summary.barber
+                ? fullName(summary.barber.first_name, summary.barber.last_name)
+                : "—"
+            }
+          />
           <SummaryRow
             label="When"
             value={

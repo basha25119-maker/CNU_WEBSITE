@@ -5,6 +5,7 @@ import { api, ApiError } from "@/lib/api";
 import { useAdminSession } from "@/lib/adminAuth";
 import type { Appointment, AppointmentStatus, Barber, Branch, Service } from "@/lib/types";
 import { cn, fullName } from "@/lib/utils";
+import { BookingDetails } from "./BookingDetails";
 
 const STATUSES: AppointmentStatus[] = [
   "BOOKED",
@@ -33,6 +34,7 @@ export default function AdminAppointmentsPage() {
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [branchFilter, setBranchFilter] = useState<string>("");
   const [updating, setUpdating] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
 
   useEffect(() => {
     api.branches().then(setBranches).catch(() => {});
@@ -120,7 +122,11 @@ export default function AdminAppointmentsPage() {
         </p>
       )}
 
-      <div className="mt-6 overflow-hidden rounded-2xl border border-border bg-card">
+      {openId !== null && token && (
+        <BookingDetails key={openId} appointmentId={openId} token={token} onClose={() => setOpenId(null)} />
+      )}
+
+      <div className="mt-6 overflow-x-auto rounded-2xl border border-border bg-card">
         <table className="w-full text-left text-sm">
           <thead className="bg-cream-deep text-xs uppercase tracking-wide text-muted">
             <tr>
@@ -153,9 +159,15 @@ export default function AdminAppointmentsPage() {
                 const service = serviceMap[a.service_id];
                 const branch = branchMap[a.branch_id];
                 return (
-                  <tr key={a.id} className="border-t border-border">
+                  <tr
+                    key={a.id}
+                    onClick={() => setOpenId(a.id)}
+                    className="cursor-pointer border-t border-border hover:bg-cream-deep/60"
+                  >
                     <td className="px-5 py-4 font-medium text-ink">
-                      {a.booking_reference}
+                      <button type="button" className="font-medium text-gold underline underline-offset-2">
+                        {a.booking_reference}
+                      </button>
                     </td>
                     <td className="px-5 py-4 text-ink-soft">
                       {new Date(a.start_datetime).toLocaleString("en-GB", {
@@ -170,7 +182,8 @@ export default function AdminAppointmentsPage() {
                       {barber ? fullName(barber.first_name, barber.last_name) : a.barber_id}
                     </td>
                     <td className="px-5 py-4 text-ink-soft">{service?.name ?? a.service_id}</td>
-                    <td className="px-5 py-4">
+                    {/* Changing the status must not also open the details. */}
+                    <td className="px-5 py-4" onClick={(e) => e.stopPropagation()}>
                       <select
                         value={a.status}
                         disabled={updating === a.id}

@@ -240,6 +240,7 @@ function BarberDetail({
   const [bio, setBio] = useState(barber.bio ?? "");
   const [imageUrl, setImageUrl] = useState(barber.image_url ?? "");
   const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -297,12 +298,12 @@ function BarberDetail({
     if (!token) return;
     if (!window.confirm(`Remove ${fullName(barber.first_name, barber.last_name)}? This cannot be undone.`)) return;
     setRemoving(true);
-    setError(null);
+    setRemoveError(null);
     try {
       await api.adminRemoveBarber(token, barber.id);
       onRemoved();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to remove barber.");
+      setRemoveError(err instanceof ApiError ? err.message : "Failed to remove barber.");
       setRemoving(false);
     }
   }
@@ -359,6 +360,9 @@ function BarberDetail({
             {removing ? "Removing…" : "Remove barber"}
           </button>
         </div>
+        {removeError && (
+          <p className="mt-3 rounded-lg border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{removeError}</p>
+        )}
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="block sm:col-span-2">
             <span className="mb-1 block text-xs uppercase tracking-wide text-muted">Branch</span>

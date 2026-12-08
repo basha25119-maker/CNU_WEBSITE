@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 
-const STEPS = ["Branch", "Style", "Date & Time", "Your Details"];
+const STEPS = ["Branch", "Style", "Barber", "Date & Time", "Your Details"];
 
 export function ProgressBar({ current }: { current: number }) {
   return (
