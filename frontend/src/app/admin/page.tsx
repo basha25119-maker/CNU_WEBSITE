@@ -156,7 +156,7 @@ export default function AdminAppointmentsPage() {
             {!loading &&
               appointments.map((a) => {
                 const barber = barberMap[a.barber_id];
-                const service = serviceMap[a.service_id];
+                const serviceNames = a.service_ids.map((id) => serviceMap[id]?.name ?? id).join(", ");
                 const branch = branchMap[a.branch_id];
                 return (
                   <tr
@@ -181,7 +181,7 @@ export default function AdminAppointmentsPage() {
                     <td className="px-5 py-4 text-ink-soft">
                       {barber ? fullName(barber.first_name, barber.last_name) : a.barber_id}
                     </td>
-                    <td className="px-5 py-4 text-ink-soft">{service?.name ?? a.service_id}</td>
+                    <td className="px-5 py-4 text-ink-soft">{serviceNames}</td>
                     {/* Changing the status must not also open the details. */}
                     <td className="px-5 py-4" onClick={(e) => e.stopPropagation()}>
                       <select

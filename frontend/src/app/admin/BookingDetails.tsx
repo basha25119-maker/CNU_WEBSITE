@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { AppointmentDetails } from "@/lib/types";
-import { formatDuration, formatPrice } from "@/lib/utils";
+import { formatDuration } from "@/lib/utils";
 
 const EMAIL_LABELS: Record<string, string> = {
   BOOKING_CONFIRMATION: "Confirmation to customer",
@@ -83,8 +83,8 @@ export function BookingDetails({
                 label="Time"
                 value={`${details.start_datetime.slice(11, 16)} – ${details.end_datetime.slice(11, 16)} (${formatDuration(details.duration_minutes)})`}
               />
-              <Row label="Service" value={details.service_name} />
-              <Row label="Price" value={formatPrice(details.price, details.price_type)} />
+              <Row label="Services" value={details.service_name} />
+              <Row label="Price" value={details.price_text} />
               <Row label="Barber" value={details.barber_name} />
               <Row label="Branch" value={details.branch_name} />
               <Row label="Booked on" value={new Date(details.created_at).toLocaleDateString("en-GB")} />

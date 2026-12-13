@@ -5,7 +5,7 @@ no ORM models to mirror.
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 
 # ---------------------------------------------------------------------
@@ -193,10 +193,20 @@ class AppointmentCreate(BaseModel):
     # None = "no preference" — the backend auto-assigns any active barber
     # at the branch who offers the service and is free at the requested time.
     barber_id: Optional[int] = None
-    service_id: int
+    # Send service_ids for one or several services; service_id still works for one.
+    service_id: Optional[int] = None
+    service_ids: list[int] = Field(default_factory=list)
     start_datetime: datetime
     customer: CustomerIn
     customer_notes: Optional[str] = None
+
+    @model_validator(mode="after")
+    def collect_services(self):
+        ids = list(dict.fromkeys(self.service_ids or ([self.service_id] if self.service_id else [])))
+        if not 1 <= len(ids) <= 5:
+            raise ValueError("Choose between 1 and 5 services.")
+        self.service_ids, self.service_id = ids, ids[0]
+        return self
 
 
 class AppointmentOut(BaseModel):
@@ -205,6 +215,7 @@ class AppointmentOut(BaseModel):
     customer_id: int
     barber_id: int
     service_id: int
+    service_ids: list[int] = Field(default_factory=list)
     branch_id: int
     start_datetime: datetime
     end_datetime: datetime

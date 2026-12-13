@@ -11,6 +11,7 @@ import os
 
 import httpx
 
+from app.booking_services import describe
 from app.database import execute, fetch_one, get_db
 from app.email_templates import render
 
@@ -67,17 +68,16 @@ def _build_html(conn, notification: dict):
             conn,
             """SELECT a.id AS appointment_id, a.booking_reference, a.start_datetime, a.customer_notes,
                       c.first_name, c.last_name, c.email, c.phone,
-                      s.name AS service_name, s.price, s.price_type,
                       br.name AS branch_name, br.address_line1, br.city, br.postcode, br.phone AS branch_phone
                FROM appointments a
                JOIN customers c ON c.id = a.customer_id
-               JOIN services s ON s.id = a.service_id
                JOIN branches br ON br.id = a.branch_id
                WHERE a.id = %s""",
             (notification["appointment_id"],),
         )
         if not details:
             return None
+        details.update(describe(conn, details["appointment_id"]))
         if notification["type"] == "BOOKING_ALERT":
             # Imported here because owner_actions imports this module.
             from app.owner_actions import action_urls

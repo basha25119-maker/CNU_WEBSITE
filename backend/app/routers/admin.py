@@ -13,6 +13,7 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, File, UploadFile, status
 
 from app.booking import SHOP_HOURS, api_error
+from app.booking_services import attach_service_ids, describe
 from app.database import execute, fetch_all, fetch_one, get_db
 from app.notifications import queue_cancellation, send_notification_background
 from app.schemas import (
@@ -150,13 +151,15 @@ def list_appointments(
     sql += " ORDER BY start_datetime DESC"
 
     with get_db() as conn:
-        return fetch_all(conn, sql, params)
+        return attach_service_ids(conn, fetch_all(conn, sql, params))
 
 
 @router.get("/appointments/{appointment_id}", response_model=AppointmentOut)
 def get_appointment(appointment_id: int, admin=Depends(get_current_admin)):
     with get_db() as conn:
         appointment = fetch_one(conn, "SELECT * FROM appointments WHERE id = %s", (appointment_id,))
+        if appointment:
+            attach_service_ids(conn, [appointment])
     if not appointment:
         raise api_error(status.HTTP_404_NOT_FOUND, "APPOINTMENT_NOT_FOUND", "Appointment not found.")
     return appointment
@@ -171,13 +174,11 @@ def get_appointment_details(appointment_id: int, admin=Depends(get_current_admin
             """SELECT a.id, a.booking_reference, a.status, a.start_datetime, a.end_datetime,
                       a.customer_notes, a.created_at,
                       c.first_name, c.last_name, c.email, c.phone,
-                      s.name AS service_name, s.price, s.price_type,
                       TIMESTAMPDIFF(MINUTE, a.start_datetime, a.end_datetime) AS duration_minutes,
                       CONCAT(b.first_name, ' ', b.last_name) AS barber_name,
                       br.name AS branch_name
                FROM appointments a
                JOIN customers c ON c.id = a.customer_id
-               JOIN services s ON s.id = a.service_id
                JOIN barbers b ON b.id = a.barber_id
                JOIN branches br ON br.id = a.branch_id
                WHERE a.id = %s""",
@@ -185,7 +186,7 @@ def get_appointment_details(appointment_id: int, admin=Depends(get_current_admin
         )
         if not details:
             raise api_error(status.HTTP_404_NOT_FOUND, "APPOINTMENT_NOT_FOUND", "Appointment not found.")
-        details["price"] = float(details["price"]) if details["price"] is not None else None
+        details.update(describe(conn, appointment_id))
         details["emails"] = fetch_all(
             conn,
             "SELECT type, status FROM notifications WHERE appointment_id = %s ORDER BY id",
@@ -217,6 +218,7 @@ def update_appointment_status(
             (appointment_id, appointment["status"], payload.status, payload.notes),
         )
         updated = fetch_one(conn, "SELECT * FROM appointments WHERE id = %s", (appointment_id,))
+        attach_service_ids(conn, [updated])
 
         # Cancelling a booking that is still to come tells the customer.
         notification_id = None

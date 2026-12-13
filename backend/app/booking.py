@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 
+from app.booking_services import MAX_SERVICES, save_services
 from app.config import settings
 from app.database import execute, fetch_all, fetch_one, get_connection
 
@@ -82,28 +83,69 @@ def _add_minutes(hhmm: str, minutes: int) -> str:
     return (base + timedelta(minutes=minutes)).strftime("%H:%M")
 
 
-def _qualified_barbers(connection, branch_id: int, service_id: int) -> list[dict]:
-    """Active barbers at this branch who offer this service, ordered by id.
+def _qualified_barbers(connection, branch_id: int, service_ids: list[int]) -> list[dict]:
+    """Active barbers at this branch who offer all these services, ordered by id.
 
     The ascending-id ordering matters: every code path that locks multiple
     barber rows (see create_appointment) locks them in this same order, so
     two concurrent "no preference" bookings can never deadlock against
     each other.
     """
+    marks = ",".join(["%s"] * len(service_ids))
     return fetch_all(
         connection,
-        """SELECT b.id FROM barbers b
+        f"""SELECT b.id FROM barbers b
            JOIN barber_services bs ON bs.barber_id = b.id
-           WHERE b.branch_id = %s AND b.is_active = 1 AND bs.service_id = %s
+           WHERE b.branch_id = %s AND b.is_active = 1 AND bs.service_id IN ({marks})
+           GROUP BY b.id HAVING COUNT(DISTINCT bs.service_id) = %s
            ORDER BY b.id""",
-        (branch_id, service_id),
+        (branch_id, *service_ids, len(service_ids)),
     )
+
+
+def _barber_offers_all(connection, barber_id: int, service_ids: list[int]) -> bool:
+    marks = ",".join(["%s"] * len(service_ids))
+    row = fetch_one(
+        connection,
+        f"SELECT COUNT(*) AS n FROM barber_services WHERE barber_id = %s AND service_id IN ({marks})",
+        (barber_id, *service_ids),
+    )
+    return row["n"] == len(service_ids)
+
+
+def _load_services(connection, service_ids: list[int]) -> list[dict]:
+    """The chosen services, in order. Raises if any is missing or switched off."""
+    if not 1 <= len(service_ids) <= MAX_SERVICES:
+        raise api_error(status.HTTP_400_BAD_REQUEST, "SERVICE_NOT_OFFERED", f"Choose between 1 and {MAX_SERVICES} services.")
+    services = []
+    for service_id in service_ids:
+        service = fetch_one(
+            connection,
+            "SELECT id, name, duration_minutes, is_active FROM services WHERE id = %s",
+            (service_id,),
+        )
+        if not service:
+            raise api_error(status.HTTP_404_NOT_FOUND, "SERVICE_NOT_FOUND", "Service not found.")
+        if not service["is_active"]:
+            raise api_error(status.HTTP_400_BAD_REQUEST, "SERVICE_INACTIVE", "This service is not currently available.")
+        services.append(service)
+    return services
+
+
+def _timing(services: list[dict]) -> tuple[int, int]:
+    """(total minutes, minutes between slot starts).
+
+    Starts stay on the single-service grid, so combined bookings fit around
+    ordinary ones. For one service both numbers are its duration.
+    """
+    durations = [s["duration_minutes"] for s in services]
+    return sum(durations), min(durations)
 
 
 # ---------------------------------------------------------------------
 # Availability
 # ---------------------------------------------------------------------
-def _slots_for_barber(connection, barber_id: int, duration_minutes: int, target_date: date) -> dict:
+def _slots_for_barber(connection, barber_id: int, duration_minutes: int, target_date: date, step_minutes: int) -> dict:
     """Returns {'HH:MM': True/False} for every generated slot for one barber."""
     day_of_week = (target_date.weekday() + 1) % 7  # Python Mon=0..Sun=6 -> app 0=Sun..6=Sat
 
@@ -134,8 +176,8 @@ def _slots_for_barber(connection, barber_id: int, duration_minutes: int, target_
 
     day_start = datetime.combine(target_date, _as_time(working_hours["start_time"]))
     day_end = datetime.combine(target_date, _as_time(working_hours["end_time"]))
-    # Slots are back to back: each one is as long as the service.
     duration = timedelta(minutes=duration_minutes)
+    step = timedelta(minutes=step_minutes)
     now = datetime.now()
 
     result: dict = {}
@@ -159,7 +201,7 @@ def _slots_for_barber(connection, barber_id: int, duration_minutes: int, target_
                     break
 
         result[slot_start.strftime("%H:%M")] = available
-        cursor_time += duration
+        cursor_time += step
 
     return result
 
@@ -168,7 +210,7 @@ def calculate_availability(
     connection,
     branch_id: int,
     barber_id: Optional[int],
-    service_id: int,
+    service_ids: list[int],
     target_date: date,
 ) -> dict:
     """
@@ -176,16 +218,9 @@ def calculate_availability(
     ONE qualified barber at the branch is free for it. The specific barber
     who ends up assigned is decided at booking time, not here.
     """
-    service = fetch_one(
-        connection,
-        "SELECT id, name, duration_minutes, is_active FROM services WHERE id = %s",
-        (service_id,),
-    )
-    if not service:
-        raise api_error(status.HTTP_404_NOT_FOUND, "SERVICE_NOT_FOUND", "Service not found.")
-    if not service["is_active"]:
-        raise api_error(status.HTTP_400_BAD_REQUEST, "SERVICE_INACTIVE", "This service is not currently available.")
-    duration_minutes = service["duration_minutes"]
+    service_ids = list(dict.fromkeys(service_ids))
+    duration_minutes, step_minutes = _timing(_load_services(connection, service_ids))
+    service_id = service_ids[0]
 
     if barber_id is not None:
         barber = fetch_one(
@@ -200,15 +235,10 @@ def calculate_availability(
         if barber["branch_id"] != branch_id:
             raise api_error(status.HTTP_400_BAD_REQUEST, "BARBER_BRANCH_MISMATCH", "Barber does not belong to this branch.")
 
-        offers_service = fetch_one(
-            connection,
-            "SELECT 1 FROM barber_services WHERE barber_id = %s AND service_id = %s",
-            (barber_id, service_id),
-        )
-        if not offers_service:
-            raise api_error(status.HTTP_400_BAD_REQUEST, "SERVICE_NOT_OFFERED", "This barber does not offer the selected service.")
+        if not _barber_offers_all(connection, barber_id, service_ids):
+            raise api_error(status.HTTP_400_BAD_REQUEST, "SERVICE_NOT_OFFERED", "This barber does not offer the selected services.")
 
-        per_barber = _slots_for_barber(connection, barber_id, duration_minutes, target_date)
+        per_barber = _slots_for_barber(connection, barber_id, duration_minutes, target_date, step_minutes)
         slots = [
             {"start": start, "end": _add_minutes(start, duration_minutes), "available": available}
             for start, available in sorted(per_barber.items())
@@ -222,7 +252,7 @@ def calculate_availability(
         }
 
     # --- "no preference" — aggregate across every qualified barber -----
-    candidates = _qualified_barbers(connection, branch_id, service_id)
+    candidates = _qualified_barbers(connection, branch_id, service_ids)
     if not candidates:
         raise api_error(
             status.HTTP_400_BAD_REQUEST,
@@ -232,7 +262,7 @@ def calculate_availability(
 
     combined: dict = {}
     for candidate in candidates:
-        per_barber = _slots_for_barber(connection, candidate["id"], duration_minutes, target_date)
+        per_barber = _slots_for_barber(connection, candidate["id"], duration_minutes, target_date, step_minutes)
         for slot_start, available in per_barber.items():
             combined[slot_start] = combined.get(slot_start, False) or available
 
@@ -252,7 +282,8 @@ def calculate_availability(
 # ---------------------------------------------------------------------
 # Booking creation — the race-safe transactional flow
 # ---------------------------------------------------------------------
-def _find_booking_conflict(connection, barber_id: int, day_of_week: int, start_dt: datetime, end_dt: datetime) -> Optional[HTTPException]:
+def _find_booking_conflict(connection, barber_id: int, day_of_week: int, start_dt: datetime, end_dt: datetime,
+                           step_minutes: int) -> Optional[HTTPException]:
     """
     Checks working hours, time-off and overlapping appointments for one
     barber/time combination. Returns None if the barber is free, or an
@@ -273,7 +304,7 @@ def _find_booking_conflict(connection, barber_id: int, day_of_week: int, start_d
     working_end = datetime.combine(start_dt.date(), _as_time(working_hours["end_time"]))
     if start_dt < working_start or end_dt > working_end:
         return api_error(status.HTTP_400_BAD_REQUEST, "OUTSIDE_WORKING_HOURS", "The selected time is outside the barber's working hours.")
-    if (start_dt - working_start) % (end_dt - start_dt):
+    if (start_dt - working_start) % timedelta(minutes=step_minutes):
         return api_error(status.HTTP_400_BAD_REQUEST, "OUTSIDE_WORKING_HOURS", "Please choose one of the listed time slots.")
 
     time_off_conflict = fetch_one(
@@ -331,23 +362,19 @@ def create_appointment(payload) -> dict:
             connection.rollback()
             raise api_error(status.HTTP_400_BAD_REQUEST, "BRANCH_INACTIVE", "This branch is not currently available.")
 
-        service = fetch_one(
-            connection,
-            "SELECT id, name, duration_minutes, is_active FROM services WHERE id = %s",
-            (payload.service_id,),
-        )
-        if not service:
+        service_ids = payload.service_ids
+        try:
+            services = _load_services(connection, service_ids)
+        except HTTPException:
             connection.rollback()
-            raise api_error(status.HTTP_404_NOT_FOUND, "SERVICE_NOT_FOUND", "Service not found.")
-        if not service["is_active"]:
-            connection.rollback()
-            raise api_error(status.HTTP_400_BAD_REQUEST, "SERVICE_INACTIVE", "This service is not currently available.")
+            raise
+        duration_minutes, step_minutes = _timing(services)
 
         start_dt = normalize_to_shop_local(payload.start_datetime)
         if start_dt <= datetime.now():
             connection.rollback()
             raise api_error(status.HTTP_400_BAD_REQUEST, "APPOINTMENT_IN_PAST", "Appointment time must be in the future.")
-        end_dt = start_dt + timedelta(minutes=service["duration_minutes"])
+        end_dt = start_dt + timedelta(minutes=duration_minutes)
         day_of_week = (start_dt.weekday() + 1) % 7
 
         if payload.barber_id is not None:
@@ -367,16 +394,11 @@ def create_appointment(payload) -> dict:
                 connection.rollback()
                 raise api_error(status.HTTP_400_BAD_REQUEST, "BARBER_BRANCH_MISMATCH", "Barber does not belong to the selected branch.")
 
-            offers_service = fetch_one(
-                connection,
-                "SELECT 1 FROM barber_services WHERE barber_id = %s AND service_id = %s",
-                (payload.barber_id, payload.service_id),
-            )
-            if not offers_service:
+            if not _barber_offers_all(connection, payload.barber_id, service_ids):
                 connection.rollback()
-                raise api_error(status.HTTP_400_BAD_REQUEST, "SERVICE_NOT_OFFERED", "This barber does not offer the selected service.")
+                raise api_error(status.HTTP_400_BAD_REQUEST, "SERVICE_NOT_OFFERED", "This barber does not offer the selected services.")
 
-            conflict = _find_booking_conflict(connection, payload.barber_id, day_of_week, start_dt, end_dt)
+            conflict = _find_booking_conflict(connection, payload.barber_id, day_of_week, start_dt, end_dt, step_minutes)
             if conflict is not None:
                 connection.rollback()
                 raise conflict
@@ -385,7 +407,7 @@ def create_appointment(payload) -> dict:
 
         else:
             # --- "no preference" — auto-assign any qualified, free barber -
-            candidates = _qualified_barbers(connection, payload.branch_id, payload.service_id)
+            candidates = _qualified_barbers(connection, payload.branch_id, service_ids)
             if not candidates:
                 connection.rollback()
                 raise api_error(
@@ -400,7 +422,7 @@ def create_appointment(payload) -> dict:
                 # matching _qualified_barbers, is what keeps this deadlock-free
                 # against other concurrent "no preference" bookings.
                 fetch_one(connection, "SELECT id FROM barbers WHERE id = %s FOR UPDATE", (candidate["id"],))
-                conflict = _find_booking_conflict(connection, candidate["id"], day_of_week, start_dt, end_dt)
+                conflict = _find_booking_conflict(connection, candidate["id"], day_of_week, start_dt, end_dt, step_minutes)
                 if conflict is None:
                     assigned_barber_id = candidate["id"]
                     break
@@ -447,6 +469,8 @@ def create_appointment(payload) -> dict:
             connection.rollback()
             raise api_error(status.HTTP_500_INTERNAL_SERVER_ERROR, "REFERENCE_GENERATION_FAILED", "Could not generate a unique booking reference. Please try again.")
 
+        save_services(connection, appointment_id, service_ids)
+
         execute(
             connection,
             """INSERT INTO appointment_status_history (appointment_id, old_status, new_status, notes)
@@ -471,7 +495,7 @@ def create_appointment(payload) -> dict:
                 f"New booking {booking_reference}",
                 f"When: {start_dt.strftime('%A %d %B %Y at %H:%M')}",
                 f"Branch: {branch['name']}",
-                f"Service: {service['name']}",
+                f"Services: {', '.join(x['name'] for x in services)}",
                 f"Customer: {payload.customer.first_name} {payload.customer.last_name}",
                 f"Phone: {payload.customer.phone}",
                 f"Email: {payload.customer.email}",
@@ -494,6 +518,7 @@ def create_appointment(payload) -> dict:
             "customer_id": customer_id,
             "barber_id": assigned_barber_id,
             "service_id": payload.service_id,
+            "service_ids": service_ids,
             "branch_id": payload.branch_id,
             "start_datetime": start_dt,
             "end_datetime": end_dt,

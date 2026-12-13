@@ -13,6 +13,7 @@ from fastapi import APIRouter, BackgroundTasks
 from fastapi.responses import HTMLResponse
 from jose import JWTError, jwt
 
+from app.booking_services import describe
 from app.config import settings
 from app.database import execute, fetch_one, get_db
 from app.notifications import queue_cancellation, send_notification_background
@@ -48,18 +49,20 @@ def _appointment_id(token: str) -> Optional[int]:
 def _load(conn, appointment_id: int, lock: bool = False) -> Optional[dict]:
     if lock:
         fetch_one(conn, "SELECT id FROM appointments WHERE id = %s FOR UPDATE", (appointment_id,))
-    return fetch_one(
+    booking = fetch_one(
         conn,
         """SELECT a.id, a.booking_reference, a.status, a.start_datetime, a.customer_id,
                   c.first_name, c.last_name, c.email, c.phone,
-                  s.name AS service_name, br.name AS branch_name
+                  br.name AS branch_name
            FROM appointments a
            JOIN customers c ON c.id = a.customer_id
-           JOIN services s ON s.id = a.service_id
            JOIN branches br ON br.id = a.branch_id
            WHERE a.id = %s""",
         (appointment_id,),
     )
+    if booking:
+        booking.update(describe(conn, appointment_id))
+    return booking
 
 
 def _page(title: str, message: str = "", booking: Optional[dict] = None, button: str = "", code: int = 200):

@@ -74,7 +74,7 @@ export interface CustomerInput {
 export interface AppointmentCreate {
   branch_id: number;
   barber_id?: number | null;
-  service_id: number;
+  service_ids: number[];
   start_datetime: string;
   customer: CustomerInput;
   customer_notes?: string;
@@ -93,6 +93,7 @@ export interface Appointment {
   customer_id: number;
   barber_id: number;
   service_id: number;
+  service_ids: number[];
   branch_id: number;
   start_datetime: string;
   end_datetime: string;
@@ -163,8 +164,7 @@ export interface AppointmentDetails {
   email: string;
   phone: string;
   service_name: string;
-  price: number | null;
-  price_type: "FIXED" | "ASK_IN_SHOP";
+  price_text: string;
   duration_minutes: number;
   barber_name: string;
   branch_name: string;

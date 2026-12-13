@@ -104,13 +104,13 @@ export const api = {
 
   availability: (params: {
     branch_id: number;
-    service_id: number;
+    service_ids: number[];
     date: string;
     barber_id?: number | null;
   }) => {
     const qs = new URLSearchParams();
     qs.set("branch_id", String(params.branch_id));
-    qs.set("service_id", String(params.service_id));
+    params.service_ids.forEach((id) => qs.append("service_id", String(id)));
     qs.set("date", params.date);
     if (params.barber_id) qs.set("barber_id", String(params.barber_id));
     return request<Availability>(`/api/availability?${qs.toString()}`);

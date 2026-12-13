@@ -8,6 +8,7 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
 from app.booking import api_error, calculate_availability, create_appointment
+from app.booking_services import attach_service_ids
 from app.database import fetch_all, fetch_one, get_db
 from app.notifications import send_notification_background
 from app.schemas import AppointmentCreate, AppointmentOut, AvailabilityOut, BarberOut, BranchOut, ServiceOut
@@ -105,7 +106,7 @@ def get_barber_services(barber_id: int):
 @router.get("/availability", response_model=AvailabilityOut)
 def get_availability(
     branch_id: int = Query(...),
-    service_id: int = Query(...),
+    service_id: list[int] = Query(..., description="Repeat to combine several services."),
     date: date_type = Query(...),
     barber_id: Optional[int] = Query(default=None, description="Omit for 'no preference' — availability across every qualified barber at the branch."),
 ):
@@ -136,6 +137,8 @@ def book_appointment(payload: AppointmentCreate, background_tasks: BackgroundTas
 def get_appointment_by_reference(booking_reference: str):
     with get_db() as conn:
         appointment = fetch_one(conn, "SELECT * FROM appointments WHERE booking_reference = %s", (booking_reference,))
+        if appointment:
+            attach_service_ids(conn, [appointment])
     if not appointment:
         raise api_error(status.HTTP_404_NOT_FOUND, "APPOINTMENT_NOT_FOUND", "No appointment found for that booking reference.")
     return appointment

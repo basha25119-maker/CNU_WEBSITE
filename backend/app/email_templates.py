@@ -50,15 +50,10 @@ def render(kind: str, booking: dict) -> Optional[str]:
     address = ", ".join(filter(None, [booking["address_line1"], booking["city"], booking["postcode"]]))
     start = booking["start_datetime"]
     when = f"{start:%A} {start.day} {start:%B %Y} at {start:%H:%M}"
-    if booking["price_type"] == "FIXED" and booking["price"] is not None:
-        price = f"£{float(booking['price']):.2f}"
-    else:
-        price = "Ask in shop"
-
     rows = [
         _row("When", when),
-        _row("Service", booking["service_name"]),
-        _row("Price", price),
+        _row("Services", booking["service_name"]),
+        _row("Price", booking["price_text"]),
         _row("Branch", booking["branch_name"]),
         _row("Address", address),
         _row("Branch phone", booking["branch_phone"]),

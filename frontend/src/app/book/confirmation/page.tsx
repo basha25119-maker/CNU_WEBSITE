@@ -22,7 +22,7 @@ export default async function ConfirmationPage({
     const appointment = await api.appointmentByReference(ref);
     const [branch, service, barber] = await Promise.allSettled([
       api.branch(appointment.branch_id),
-      api.service(appointment.service_id),
+      Promise.all(appointment.service_ids.map((id) => api.service(id))),
       api.barber(appointment.barber_id),
     ]);
 
@@ -51,8 +51,8 @@ export default async function ConfirmationPage({
                 value={branch.status === "fulfilled" ? branch.value.name : "—"}
               />
               <Row
-                label="Style"
-                value={service.status === "fulfilled" ? service.value.name : "—"}
+                label="Services"
+                value={service.status === "fulfilled" ? service.value.map((s) => s.name).join(", ") : "—"}
               />
               <Row
                 label="Barber"

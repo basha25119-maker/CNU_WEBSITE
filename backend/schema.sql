@@ -205,3 +205,15 @@ CREATE TABLE IF NOT EXISTS admin_user (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 SET FOREIGN_KEY_CHECKS = 1;
+
+-- ---------------------------------------------------------------------
+-- appointment_services (every service in a booking, in order)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS appointment_services (
+    appointment_id  INT NOT NULL,
+    service_id      INT NOT NULL,
+    position        INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (appointment_id, service_id),
+    CONSTRAINT fk_as_appointment FOREIGN KEY (appointment_id) REFERENCES appointments(id) ON DELETE CASCADE,
+    CONSTRAINT fk_as_service     FOREIGN KEY (service_id)     REFERENCES services(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

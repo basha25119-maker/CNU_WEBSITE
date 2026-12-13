@@ -27,6 +27,7 @@ STANDARD_MINUTES = 35
 BOOKING_TABLES = [
     "appointment_status_history",
     "notifications",
+    "appointment_services",
     "appointments",
     "customers",
     "barber_time_off",
